@@ -1,0 +1,44 @@
+{
+  "generated_at": "2026-10-07T20:30:00Z",
+  "version": "0.9.3",
+  "model": "sol",
+  "effort": "xhigh",
+  "orgs": [
+    {"org": "Exowatt-Labs", "installation_id": 87123456, "repos_covered": 96, "cutoff": "2026-10-04T14:00:00Z"},
+    {"org": "Exowatt-EMS", "installation_id": 87123789, "repos_covered": 23, "cutoff": "2026-10-06T00:00:00Z"}
+  ],
+  "poller": {
+    "state": "running",
+    "last_poll_at": "2026-10-07T20:29:41Z",
+    "last_error": "InternalServerError: gateway temporarily unavailable",
+    "last_error_at": "2026-10-07T20:25:00Z",
+    "running": [{"repo": "exowatt-oss/cicd", "pr": 41, "kind": "full", "started_at": "2026-10-07T20:27:02Z"}],
+    "queued": [{"repo": "Exowatt-EMS/cloud-ems-ui", "pr": 1210, "ready_at": "2026-10-07T20:33:10Z"}]
+  },
+  "budget": {"monthly_cap_usd": 400.0, "spend_usd": 18.42, "window_reset_at": "2026-11-01T00:00:00Z", "guard": "ok"},
+  "totals": {
+    "reviews_posted": 40,
+    "billed_reviews": 42,
+    "cost_usd": 4.2,
+    "tokens_in": 2100000,
+    "tokens_out": 260000,
+    "tokens_cached": 840000,
+    "inline_comments": 96,
+    "skipped": {"draft": 6, "bot": 9, "lockfile_only": 2, "merged_during_wait": 3, "closed": 0, "opted_out": 1, "daily_cap": 0, "too_large": 1, "unchanged_diff": 2}
+  },
+  "daily": [
+    {"date": "2026-10-01", "reviews": 0, "cost_usd": 0.0, "skipped": 0},
+    {"date": "2026-10-02", "reviews": 0, "cost_usd": 0.0, "skipped": 0},
+    {"date": "2026-10-03", "reviews": 0, "cost_usd": 0.0, "skipped": 0},
+    {"date": "2026-10-04", "reviews": 6, "cost_usd": 0.61, "skipped": 3},
+    {"date": "2026-10-05", "reviews": 3, "cost_usd": 0.27, "skipped": 2},
+    {"date": "2026-10-06", "reviews": 17, "cost_usd": 1.84, "skipped": 10},
+    {"date": "2026-10-07", "reviews": 14, "cost_usd": 1.48, "skipped": 9}
+  ],
+  "by_repo": [
+    {"repo": "Exowatt-Labs/bingo", "reviews": 12, "cost_usd": 1.02, "last_review_at": "2026-10-07T18:02:11Z"},
+    {"repo": "exowatt-oss/cicd", "reviews": 18, "cost_usd": 2.31, "last_review_at": "2026-10-07T20:12:40Z"},
+    {"repo": "Exowatt-EMS/cloud-ems-ui", "reviews": 10, "cost_usd": 0.87, "last_review_at": "2026-10-07T16:45:00Z"}
+  ],
+  "copilot_baseline": {"usd_per_review": 0.43}
+}

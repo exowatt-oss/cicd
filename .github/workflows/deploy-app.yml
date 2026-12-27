@@ -1,0 +1,23 @@
+name: Deploy App
+
+# OPTIONAL: auto-deploy on push to main through the Exowatt app platform (the way the
+# reference deployment runs). It calls the org's reusable deploy-app workflow, which expects
+# a PROVISIONING_API_KEY secret and the app-manifest.yml in this repo. Delete this file if
+# you deploy with deploy/install.sh instead (docs/deploy.md).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: Exowatt-Labs/.github/.github/workflows/deploy-app.yml@main
+    secrets:
+      # Only the secret deploy-app.yml actually consumes — explicit mapping
+      # rather than `secrets: inherit` keeps the blast radius tight if the
+      # reusable is ever modified.
+      PROVISIONING_API_KEY: ${{ secrets.PROVISIONING_API_KEY }}

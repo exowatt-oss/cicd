@@ -1,0 +1,15 @@
+# /etc/sudoers.d/61-lmnop-sandbox — the LMNOP sandbox's only two privilege transitions (installed by
+# /opt/cicd/agents/lmnop/bin/install-sandbox, validated with visudo; docs/lmnop.md "Sandbox").
+#
+#  app   -> lmnop : bin/tick starts the agent runtime as the unprivileged worker user `lmnop`
+#                   (bin/as-worker re-checks the sandbox, then execs the runtime). sudo resets the
+#                   environment to exactly this list: the model gateway key/URL, the Claude Code and
+#                   agent-runtime settings, the run id. No DATABASE_URL, no service tokens.
+#  lmnop -> app   : the worker's ./bin/lmnop re-execs bin/lmnop-priv as the app user; that short-lived
+#                   CLI process reads the app env file itself. The worker never sees a credential.
+Defaults!/opt/cicd/agents/lmnop/bin/as-worker env_keep = "ANTHROPIC_* CLAUDE_CODE_* AGENT_* LMNOP_RUN_ID LMNOP_PARALLEL LANG TZ"
+Defaults!/opt/cicd/agents/lmnop/bin/as-worker !use_pty, !pam_session, !lecture
+Defaults!/opt/cicd/agents/lmnop/bin/lmnop-priv env_keep = "LMNOP_RUN_ID LMNOP_PARALLEL AGENT_RUN_*"
+Defaults!/opt/cicd/agents/lmnop/bin/lmnop-priv !use_pty, !pam_session, !lecture
+app ALL=(lmnop) NOPASSWD: /opt/cicd/agents/lmnop/bin/as-worker
+lmnop ALL=(app) NOPASSWD: /opt/cicd/agents/lmnop/bin/lmnop-priv

@@ -1,0 +1,16 @@
+# /etc/systemd/system/lmnop-sandbox-firewall.service — loads /etc/lmnop-sandbox.nft (the LMNOP worker
+# user cannot reach any database). Re-applied whenever nftables.service (re)loads its ruleset, which
+# flushes everything. Installed by /opt/cicd/agents/lmnop/bin/install-sandbox; docs/lmnop.md "Sandbox".
+[Unit]
+Description=LMNOP sandbox firewall (cicd; docs/lmnop.md)
+After=nftables.service
+PartOf=nftables.service
+Before=agent-cron@lmnop.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/lmnop-sandbox.nft
+
+[Install]
+WantedBy=multi-user.target nftables.service

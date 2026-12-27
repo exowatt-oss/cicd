@@ -1,0 +1,45 @@
+# Failsafe drill 2026-10-07: this commit was deployed by the Woodpecker lane (GitHub Actions deploy disabled for the drill).
+# Woodpecker failsafe deploy (provisioning-api, port of Exowatt-Labs/.github deploy-app.yml).
+# No-op unless the repo secret ci_failsafe_deploy=on (owned by the cicd outage watcher once
+# this repo is in its WATCH_REPOS). Even when on, ci-dagger's interlock deploys only if no
+# GitHub Actions deploy-app.yml run is queued/running and none has deployed this commit or
+# a newer one. v0.16.2+: a GitHub ghost run (queued, no jobs, >= 15 min; cicd has one from
+# 2026-11-25 that cannot be cancelled or deleted) no longer blocks it.
+# Runbook: proxmox-management docs/runbooks/ci-failsafe.md
+labels:
+  tier: "0"
+when:
+  - event: [push, manual]
+    branch: main
+    # Never redeploy cicd for an MBS T2 job (manual pipeline with MBS_JOB, mbs-verify.yaml) or an
+    # LMNOP verify job (LMNOP_VERIFY, lmnop-verify.yaml).
+    evaluate: '(MBS_JOB == nil || MBS_JOB == "") && (LMNOP_VERIFY == nil || LMNOP_VERIFY == "")'
+depends_on:
+  - ci
+steps:
+  - name: failsafe-deploy
+    image: bash
+    environment:
+      CI_FAILSAFE_DEPLOY:
+        from_secret: ci_failsafe_deploy
+      GH_FAILSAFE_APP_KEY:
+        from_secret: gh_failsafe_app_key
+      PROVISIONING_API_KEY:
+        from_secret: provisioning_api_key
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - |
+        if [ "$${CI_FAILSAFE_DEPLOY:-off}" != "on" ]; then
+          echo "ci_failsafe_deploy=$${CI_FAILSAFE_DEPLOY:-unset}: GitHub Actions owns deploys; nothing to do."
+          exit 0
+        fi
+      - '[ "$$CI_COMMIT_BRANCH" = "main" ] || { echo "refusing: not main"; exit 1; }'
+      - 'echo "failsafe deploy of $${CI_COMMIT_SHA:0:7} (event $$CI_PIPELINE_EVENT, trigger $${CI_FAILSAFE_TRIGGER:-none})"'
+      - >-
+        flock -w 1800 /srv/ci-dagger/.deploy-cicd.lock
+        ci-dagger v0.16.2 failsafe --repo=exowatt-oss/cicd --sha="$$CI_COMMIT_SHA"
+        --deploy-workflows=deploy-app.yml
+        --github-app-key=env://GH_FAILSAFE_APP_KEY
+        --lock-held=true --pipeline-url="$$CI_PIPELINE_URL"
+        provisioning --src=. --provisioning-api-key=env://PROVISIONING_API_KEY

@@ -1,0 +1,47 @@
+# Roadrunner docs publish (Woodpecker + Dagger, https://cicd.apps.exowatt.com): builds the
+# docs with exowatt-mkdocs and publishes them to https://<site>.docs.exowatt.com on pushes to
+# main that touch them (a manual pipeline republishes); a pull request that touches them gets a
+# key-less build check (--dry-run). Replaces the GitHub Actions deploy-docs.yml. The publish key
+# is the Woodpecker org secret docs_deploy_key (push/manual only).
+# `$$` escapes `$` for Woodpecker. Docs: https://cicd.docs.exowatt.com/roadrunner/
+labels:
+  tier: "0"
+when:
+  - event: pull_request
+    path:
+      include: ["docs/**", "mkdocs.yml", "docs-requirements.txt", "mkdocs.yaml", ".woodpecker/docs.yaml"]
+  - event: push
+    branch: main
+    path:
+      include: ["docs/**", "mkdocs.yml", "docs-requirements.txt", "mkdocs.yaml", ".woodpecker/docs.yaml"]
+  - event: manual
+    branch: main
+    # Not for an MBS T2 job (MBS_JOB) or an LMNOP verify job (LMNOP_VERIFY): those are not republishes.
+    evaluate: '(MBS_JOB == nil || MBS_JOB == "") && (LMNOP_VERIFY == nil || LMNOP_VERIFY == "")'
+steps:
+  - name: docs-check
+    image: bash
+    when:
+      - event: pull_request
+    environment:
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - >-
+        ci-dagger v0.14.0 deploy-docs --src=. --repo="$$CI_REPO" --sha="$$CI_COMMIT_SHA"
+        --dry-run
+  - name: docs
+    image: bash
+    when:
+      - event: [push, manual]
+        branch: main
+    environment:
+      DOCS_DEPLOY_KEY:
+        from_secret: docs_deploy_key
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - '[ "$$CI_COMMIT_BRANCH" = "main" ] || { echo "refusing: not main"; exit 1; }'
+      - >-
+        ci-dagger v0.14.0 deploy-docs --src=. --repo="$$CI_REPO" --sha="$$CI_COMMIT_SHA"
+        --ssh-key=env://DOCS_DEPLOY_KEY

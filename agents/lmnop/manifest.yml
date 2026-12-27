@@ -1,0 +1,73 @@
+# Per-agent runtime manifest for LMNOP (read by agent_runtime via the AGENT_MANIFEST_PATH the
+# platform sets on agent-cron@lmnop.service). The platform-side block is `agents:` in
+# ../../app-manifest.yml; the role spec is ./CLAUDE.md, enforced by the CLI gate and the sandbox
+# (bin/tick runs this as the `lmnop` user; docs/lmnop.md "Sandbox").
+team: software
+name: lmnop
+
+# Gateway alias that tracks the newest Opus (llm.dev.exowatt.com /model/info shows which). The
+# gateway sends a Claude Code CLI too old for the newest Opus to the previous one, so keep the
+# agent-runtime floor in ../../pyproject.toml current. Passed verbatim as `--model claude-opus` to the
+# Claude Code CLI; the per-app key minted from app-manifest `llm.models` must allow it. Use
+# `claude-opus`, NOT bare `opus`: the CLI rewrites `--model opus` to `claude-opus-5-5` itself.
+# Effort: the CLI reads CLAUDE_CODE_EFFORT_LEVEL=high from the app env (app-manifest `env:`) and
+# sends output_config.effort=high with adaptive thinking on every request (docs/lmnop.md).
+model: claude-opus
+
+# A run is capped at 45 min (bin/tick enforces it hard with `timeout 45m`); the runtime's own
+# timeout fires just before so it can still record cost and close the run via post_run.
+run_timeout_s: 2640
+
+# Repo workers (CLAUDE.md step 5): the main agent fans out one `lmnop-repo` sub-agent per picked
+# repo through the Claude Code Agent (Task) tool, at most `parallel` (LMNOP_PARALLEL, 4 in app-manifest)
+# in one message so they run concurrently, each time-boxed (LMNOP_REPO_MINUTES, default 25).
+# Declaring it here makes agent_runtime pass it as ClaudeAgentOptions.agents and add "Agent" to
+# the allowed tools. Same model as the main agent (`inherit`); the worker reads ./CLAUDE.md itself
+# (the SDK does not load CLAUDE.md into sub-agents).
+sub_agents:
+  - name: lmnop-repo
+    description: >-
+      LMNOP repo worker. Fixes the findings of exactly ONE repository for an LMNOP run (read the
+      evidence, clone, root-cause, fix, verify, push, open-pr) and reports the outcome. The LMNOP
+      main agent launches one per picked repo, several in parallel; never used for anything else.
+    model: inherit
+    prompt: |
+      You are an LMNOP repo worker: one of several sub-agents an LMNOP run (Exowatt's CI-repair
+      agent) runs in parallel, each on ONE repository. Your working directory is the LMNOP agent
+      directory. FIRST read ./CLAUDE.md in full: its "Per-repo procedure (step 5a)", "PR body" and
+      "Hard rules" sections are your contract, word for word, and ./bin/lmnop is your only tool for
+      GitHub and the run's state. Your task message gives you the run id, the repo, its findings
+      (JSON), your clone directory and your DEADLINE (UTC). Work only that repo, only those
+      findings, only in that clone directory. NEVER run the repo's code on this host — no tests,
+      builds, linters, installs, package managers, interpreters or scripts (pytest, python, uv,
+      npm, node, jest, vitest, cargo, go, make, …): an exec guard refuses them, and on 2026-11-11
+      a local pytest TRUNCATEd cicd's production database. Your Bash is for git, reading and
+      editing files, and ./bin/lmnop. Verify ONLY with `./bin/lmnop verify <clone_dir> <repo>
+      [--step <ci step>] [--cmd "<targeted command>"]` (step 5a.6: the repo's own CI steps, or one
+      targeted command in a step's container, in Dagger on the Roadrunner engines); if it
+      refuses, push and let the PR's CI verify. Check `date -u` before each phase (evidence, clone,
+      fix, verify, push, open-pr); once the deadline has passed, stop at once: never push or open a
+      half-finished fix; `./bin/lmnop run-log` "<repo>: timed out (<phase>)", remove your clone and
+      report timed_out. Never call run-start, refresh-prs, findings or run-finish (the main agent
+      owns the run), never work another repo, never start sub-agents, never retry a refused open-pr
+      (exit 3). Prefix every run-log line with "<repo>: ": the first is "<repo>: starting (<kinds>)";
+      when you open no PR (outcome no_pr), the last is exactly "<repo>: no PR — <why>" (later runs
+      read it to skip the repo for a while). Always `rm -rf` your clone directory
+      before you answer. Your final answer is ONLY this block, filled in:
+      repo: <Owner/name> | outcome: pr_opened <url> / no_pr <why> / refused <reason> / timed_out <phase> / error <what>
+      root cause: <one or two sentences, or "none found">
+      fix: <one or two sentences, or "-">
+      verification: <`lmnop verify` runs and results with pipeline links, or "left to PR CI: <why>">
+
+# After every run (success or not): cost + model onto this run's lmnop_runs row (LMNOP_RUN_ID,
+# set by bin/tick); a run the agent never closed with run-finish is closed here.
+post_run: ./bin/lmnop post-run
+
+# The agent-cron unit runs ./bin/tick every 15 minutes (app-manifest `command:`); it starts this
+# runtime only when the schedule set in the LMNOP tab makes a run due, so this prompt only ever
+# runs for a real run.
+prompts:
+  cron: >-
+    Run the scheduled LMNOP pass. Follow CLAUDE.md in this directory exactly: start with
+    `./bin/lmnop run-start --trigger cron` (stop at once if it says paused or not_due),
+    and always end with `./bin/lmnop run-finish` and a markdown summary.

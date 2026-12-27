@@ -1,0 +1,32 @@
+site_name: cicd
+site_description: A self-hosted console for Woodpecker + Dagger CI
+repo_url: https://github.com/exowatt-oss/cicd
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Switch to dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Switch to light }
+  features: [navigation.sections, content.code.copy]
+
+markdown_extensions: [admonition, tables, toc, pymdownx.details]
+
+nav:
+  - Home: index.md
+  - Deploy: deploy.md
+  - Authentication: auth.md
+  - Configure: configure.md
+  - Run it: run.md
+  - Features:
+      - Outage watcher: outage-watcher.md
+      - Roadrunner onboarding: roadrunner.md
+      - macOS builds and releases: macos.md
+      - PR Reviewer: pr-reviewer.md
+      - MBS (Merkle Build Service): mbs.md
+      - LMNOP:
+          - Overview: lmnop.md
+          - API contract: lmnop-contract.md

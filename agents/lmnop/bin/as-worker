@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run a command as the LMNOP worker: bin/tick starts the agent runtime with
+#   sudo -n -u lmnop -- /opt/cicd/agents/lmnop/bin/as-worker <command…>
+# (the sudoers rule bin/install-sandbox installs; its env_keep is the whole environment that
+# crosses: model gateway, Claude Code/agent-runtime settings, run id). This re-checks the sandbox
+# (bin/sandbox-check) and refuses to start anything unless every layer is in place, then strips
+# any credential that still made it (bin/clean-worker-env). Fail closed: no sandbox, no agent.
+set -euo pipefail
+umask 0007
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$(id -un)" != lmnop ]]; then
+  echo "as-worker: must run as the lmnop worker user (is $(id -un))" >&2
+  exit 2
+fi
+home="$(getent passwd lmnop | cut -d: -f6)"
+export HOME="${home:-/var/lib/lmnop}" USER=lmnop LOGNAME=lmnop SHELL=/bin/bash
+export PATH=/usr/local/bin:/usr/bin:/bin LANG="${LANG:-C.UTF-8}"
+unset LMNOP_CLI_ENV_FILE LMNOP_SANDBOXED
+if ! check="$("$here/sandbox-check" 2>&1)"; then
+  printf '%s\n' "$check" | grep -v '^ok ' >&2
+  echo "as-worker: the LMNOP sandbox is incomplete; not starting anything (run agents/lmnop/bin/install-sandbox as root)" >&2
+  exit 3
+fi
+exec "$here/clean-worker-env" "$@"

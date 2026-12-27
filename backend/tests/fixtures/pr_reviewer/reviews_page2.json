@@ -1,0 +1,7 @@
+{
+  "reviews": [
+    {"id": "1038", "repo": "Exowatt-EMS/cloud-ems-ui", "pr": 1205, "pr_title": "Tighten CSP", "pr_url": "https://github.com/Exowatt-EMS/cloud-ems-ui/pull/1205", "author": "rinfante", "kind": "on_demand", "head_sha": "ffffeeeeddddccccbbbbaaaa9999888877776666", "ready_at": "2026-10-07T16:00:00Z", "started_at": "2026-10-07T16:00:05Z", "finished_at": "2026-10-07T16:05:00Z", "wait_s": 5.0, "latency_s": 295.0, "cost_usd": 0.10, "tokens_in": 40000, "tokens_out": 5000, "tokens_cached": 10000, "findings": {"critical": 1, "major": 1, "minor": 0, "suggestions": 0}, "status": "posted", "skip_reason": null, "review_url": "https://github.com/Exowatt-EMS/cloud-ems-ui/pull/1205#pullrequestreview-2412000001"},
+    {"id": "1001", "repo": "exowatt-oss/cicd", "pr": 12, "pr_title": "Old review outside a 1-day window", "pr_url": "https://github.com/exowatt-oss/cicd/pull/12", "author": "astherath", "kind": "full", "head_sha": "0000000000000000000000000000000000000001", "ready_at": "2026-09-20T10:00:00Z", "started_at": "2026-09-20T10:00:10Z", "finished_at": "2026-09-20T10:04:00Z", "wait_s": 10.0, "latency_s": 230.0, "cost_usd": 5.0, "tokens_in": 1, "tokens_out": 1, "tokens_cached": 0, "findings": {"critical": 0, "major": 0, "minor": 0, "suggestions": 0}, "status": "posted", "skip_reason": null, "review_url": null}
+  ],
+  "next_before": null
+}

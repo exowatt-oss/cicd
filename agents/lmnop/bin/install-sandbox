@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Install (or refresh) the LMNOP sandbox on the CT (docs/lmnop.md "Sandbox"). Run as root, e.g.
+# from the Proxmox host:   pct exec <ct> -- /opt/cicd/agents/lmnop/bin/install-sandbox
+#
+# Why: on 2026-11-11 an LMNOP repo worker ran ExoLoop's pytest on this CT with cicd's production
+# DATABASE_URL in its environment; the conftest migrated and TRUNCATEd every cicd table. LMNOP now
+# runs repository code only through `./bin/lmnop verify` (the repo's own CI steps in Dagger on the
+# Roadrunner engine VMs); this script installs the host-side layers that keep it that way:
+#
+#   1. user `lmnop` (no login, home /var/lib/lmnop 0700): bin/tick runs the agent as it. It cannot
+#      read /etc/cicd/cicd.env (app 0600) or /home/app, and holds no credential but the
+#      model gateway key. The app user joins group `lmnop` to share the clones in /var/tmp/lmnop
+#      (root:lmnop 2770).
+#   2. /etc/sudoers.d/61-lmnop-sandbox: app -> lmnop only via bin/as-worker; lmnop -> app only via
+#      bin/lmnop-priv (the LMNOP CLI). Validated with visudo before it is installed.
+#   3. nftables table inet lmnop_sandbox (lmnop-sandbox-firewall.service, re-applied after
+#      nftables.service): the worker user cannot connect to the app database host, any
+#      PostgreSQL/PgBouncer port, or loopback.
+#   4. the exec guard: /usr/local/libexec/lmnop/exec-guard (root-owned copy of bin/exec-guard)
+#      wired as a PreToolUse Bash hook in /etc/claude-code/managed-settings.json, which every
+#      Claude Code session on this host loads and no agent can override.
+#   5. bin/install-caps (the lmnop.slice memory/CPU cap).
+#
+# Idempotent; prints bin/sandbox-check's verdict (run as the worker) at the end. A redeploy keeps
+# all of it (nothing lives under /opt/cicd); a rebuilt CT loses it, and bin/tick then refuses to
+# start the agent until this is run again (fail closed).
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+agent_dir="$(cd "$here/.." && pwd)"
+src="$agent_dir/sandbox"
+if [[ $EUID -ne 0 ]]; then
+  echo "install-sandbox: run as root on the CT" >&2
+  exit 2
+fi
+app_user="${LMNOP_APP_USER:-app}"
+env_file="${LMNOP_APP_ENV_FILE:-/etc/cicd/cicd.env}"
+work=/var/tmp/lmnop
+expected="/opt/cicd/agents/lmnop"
+if [[ "$agent_dir" != "$expected" ]]; then
+  echo "install-sandbox: the sudoers rules name $expected; this copy is at $agent_dir" >&2
+  exit 2
+fi
+id "$app_user" >/dev/null
+
+# 1. The worker identity.
+getent group lmnop >/dev/null || groupadd --system lmnop
+if ! id lmnop >/dev/null 2>&1; then
+  useradd --system --gid lmnop --home-dir /var/lib/lmnop --no-create-home --shell /usr/sbin/nologin \
+    --comment "LMNOP agent worker (cicd; docs/lmnop.md)" lmnop
+fi
+usermod --gid lmnop --groups "" --home /var/lib/lmnop --shell /usr/sbin/nologin lmnop
+install -d -o lmnop -g lmnop -m 0700 /var/lib/lmnop
+install -o root -g root -m 0644 "$src/gitconfig" /var/lib/lmnop/.gitconfig
+id -nG "$app_user" | tr ' ' '\n' | grep -qx lmnop || usermod -aG lmnop "$app_user"
+install -d -o root -g lmnop -m 2770 "$work"
+chown root:lmnop "$work"
+chmod 2770 "$work"
+# The app's secrets stay the app's.
+for f in "$env_file" "$env_file".bak-*; do
+  [[ -e "$f" ]] || continue
+  chmod go-rwx "$f"
+done
+chmod go-rwx "/home/$app_user" 2>/dev/null || true
+
+# 2. sudoers (validated first; a bad file would lock sudo out).
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+install -m 0440 "$src/lmnop-sandbox.sudoers" "$tmp"
+visudo -cqf "$tmp"
+install -o root -g root -m 0440 "$tmp" /etc/sudoers.d/61-lmnop-sandbox
+
+# 3. The firewall: the app database host(s) from the env file and the platform's PostgreSQL.
+db_hosts=(postgresql.example.internal)
+if [[ -r "$env_file" ]]; then
+  # Host names only (never a credential) of every *DATABASE_URL in the app env file.
+  mapfile -t -O 1 db_hosts < <(timeout 10 python3 - "$env_file" <<'PY'
+import re
+import sys
+from urllib.parse import urlsplit
+
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    m = re.match(r"\s*[A-Z0-9_]*DATABASE_URL\s*=\s*(.*)", line)
+    if m:
+        try:
+            host = urlsplit(m.group(1).strip().strip("\"'")).hostname
+        except ValueError:
+            host = None
+        if host:
+            print(host)
+PY
+  )
+fi
+v4=() v6=()
+for h in "${db_hosts[@]}"; do
+  while read -r ip _; do
+    [[ -z "$ip" ]] && continue
+    if [[ "$ip" == *:* ]]; then v6+=("$ip"); else v4+=("$ip"); fi
+  done < <(timeout 10 getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u)
+done
+elements() { local IFS=,; (( $# )) && printf 'elements = { %s }' "$*"; return 0; }
+mapfile -t v4 < <(printf '%s\n' "${v4[@]}" | sort -u | grep -v '^$' || true)
+mapfile -t v6 < <(printf '%s\n' "${v6[@]}" | sort -u | grep -v '^$' || true)
+if (( ${#v4[@]} == 0 && ${#v6[@]} == 0 )); then
+  echo "install-sandbox: could not resolve any database host (${db_hosts[*]}); the port rules still apply" >&2
+fi
+printf '%s\n' "${db_hosts[@]}" | sort -u > "$tmp"
+install -o root -g root -m 0644 "$tmp" /etc/lmnop-sandbox.dbhosts
+sed -e "s|@DB_V4@|$(elements "${v4[@]}")|" -e "s|@DB_V6@|$(elements "${v6[@]}")|" \
+  "$src/lmnop-sandbox.nft.in" > "$tmp"
+nft -c -f "$tmp"
+install -o root -g root -m 0644 "$tmp" /etc/lmnop-sandbox.nft
+install -o root -g root -m 0644 "$src/lmnop-sandbox-firewall.service" \
+  /etc/systemd/system/lmnop-sandbox-firewall.service
+timeout 60 systemctl daemon-reload
+timeout 30 systemctl enable lmnop-sandbox-firewall.service >/dev/null 2>&1
+timeout 30 systemctl restart lmnop-sandbox-firewall.service
+
+# 4. The exec guard, root-owned, and the managed Claude Code settings that wire it.
+install -d -o root -g root -m 0755 /usr/local/libexec/lmnop
+install -o root -g root -m 0755 "$here/exec-guard" /usr/local/libexec/lmnop/exec-guard
+install -d -o root -g root -m 0755 /etc/claude-code
+install -o root -g root -m 0644 "$src/managed-settings.json" /etc/claude-code/managed-settings.json
+
+# 5. The resource cap.
+"$here/install-caps"
+
+echo "--- firewall (inet lmnop_sandbox): db v4 ${v4[*]:-none} v6 ${v6[*]:-none}"
+echo "--- sandbox-check as lmnop:"
+timeout 120 runuser -u lmnop -- "$here/sandbox-check"

@@ -1,0 +1,329 @@
+{
+ "attacks": [
+  {
+   "attack": "release binary replaced by a backdoor; output hash, roots, release field, signature all recomputed",
+   "code": "t2_mismatch",
+   "message": "frontier: 1 node(s) did not reproduce, e.g. rustc:bingo:opt-level=3 | differing outputs: ['$TARGET/release/deps/bingo-e792fa23282ef73d']",
+   "name": "forged_output_frontier",
+   "pr": 62,
+   "tier": "T2",
+   "verify_s": 56.89
+  },
+  {
+   "attack": "verus:bingo-core node dropped, roots + signature recomputed",
+   "code": "checks_missing",
+   "message": "checks: required ['verus:bingo-core'], present []",
+   "name": "missing_required_check",
+   "pr": 63,
+   "tier": "T0",
+   "verify_s": 0.63
+  },
+  {
+   "attack": "genuine signed token for exp/b presented to the gate for exp/c",
+   "code": "head_mismatch",
+   "message": "head: token attests 28e21de0c146, gate is checking 5e3e446ae8d8",
+   "name": "token_for_other_commit",
+   "pr": 64,
+   "tier": "T0",
+   "verify_s": 0.01
+  }
+ ],
+ "by_kind": {
+  "build-run": 79,
+  "clippy": 6,
+  "fmt": 2,
+  "guard": 1,
+  "plan": 1,
+  "rustc": 1087,
+  "verus": 1
+ },
+ "measured_at": "2026-10-25T22:18:09Z",
+ "repos": [
+  {
+   "artifact_deploy": true,
+   "base_branch": "main",
+   "enabled": true,
+   "repo": "Exowatt-Labs/bingo"
+  },
+  {
+   "artifact_deploy": false,
+   "base_branch": "main",
+   "enabled": false,
+   "repo": "exowatt-oss/cicd"
+  }
+ ],
+ "submissions": [
+  {
+   "desc": "seed: cold record of main",
+   "exp": "seed",
+   "frontier": 1177,
+   "frontier_by_kind": {
+    "build-run": 79,
+    "clippy": 6,
+    "fmt": 2,
+    "guard": 1,
+    "plan": 1,
+    "rustc": 1087,
+    "verus": 1
+   },
+   "hits": 0,
+   "ledger_after": {
+    "root": "4aa8cd8836f80bab010747414f62b1936770d1526dae3c9623b54ce79c1b1c0b",
+    "size": 1177
+   },
+   "ledger_before": {
+    "root": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0
+   },
+   "nodes": 1177,
+   "pr": null,
+   "ref": "main",
+   "slowest": [
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 278.905
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 168.13
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 148.307
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 145.891
+    },
+    {
+     "name": "rustc:rmcp:opt-level=1",
+     "secs": 102.013
+    }
+   ],
+   "state": "accepted",
+   "t0_ms": 635.6,
+   "t1_ms": 0.4,
+   "t2_sum_ms": 11015100.0,
+   "t2_wall_ms": 714990.0,
+   "upload_bytes": 2827732959,
+   "upload_ms": 333.6
+  },
+  {
+   "desc": "frontend-only one-line change (RosterModeBanner.tsx)",
+   "exp": "e",
+   "frontier": 1,
+   "frontier_by_kind": {
+    "guard": 1
+   },
+   "hits": 1176,
+   "ledger_after": {
+    "root": "9edd7a4506dfa19808a2c3d253a0b73eae3a6635e4c15f2bdb5f6a8b1581344f",
+    "size": 1178
+   },
+   "ledger_before": {
+    "root": "4aa8cd8836f80bab010747414f62b1936770d1526dae3c9623b54ce79c1b1c0b",
+    "size": 1177
+   },
+   "nodes": 1177,
+   "pr": 61,
+   "ref": null,
+   "slowest": [
+    {
+     "name": "guard",
+     "secs": 0.017
+    }
+   ],
+   "state": "accepted",
+   "t0_ms": 635.0,
+   "t1_ms": 8.6,
+   "t2_sum_ms": 0.0,
+   "t2_wall_ms": 20.0,
+   "upload_bytes": 0,
+   "upload_ms": 275.0
+  },
+  {
+   "desc": "one-line change in leaf crate bingo (src/spa.rs)",
+   "exp": "b",
+   "frontier": 10,
+   "frontier_by_kind": {
+    "clippy": 4,
+    "fmt": 1,
+    "guard": 1,
+    "rustc": 4
+   },
+   "hits": 1167,
+   "ledger_after": {
+    "root": "22464002ac8a148185bdabad4ad91cdff56c11478f23837979d4ad014e212c78",
+    "size": 1188
+   },
+   "ledger_before": {
+    "root": "9edd7a4506dfa19808a2c3d253a0b73eae3a6635e4c15f2bdb5f6a8b1581344f",
+    "size": 1178
+   },
+   "nodes": 1177,
+   "pr": 57,
+   "ref": null,
+   "slowest": [
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 55.716
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 41.901
+    },
+    {
+     "name": "rustc:bingo:embed-bitcode=no",
+     "secs": 23.631
+    },
+    {
+     "name": "clippy:bingo:embed-bitcode=no",
+     "secs": 12.281
+    },
+    {
+     "name": "clippy:bingo:embed-bitcode=no",
+     "secs": 12.172
+    }
+   ],
+   "state": "accepted",
+   "t0_ms": 638.0,
+   "t1_ms": 8.7,
+   "t2_sum_ms": 154700.0,
+   "t2_wall_ms": 55720.0,
+   "upload_bytes": 239123578,
+   "upload_ms": 274.3
+  },
+  {
+   "desc": "one-line change in bingo-core (src/cleanup.rs)",
+   "exp": "c",
+   "frontier": 15,
+   "frontier_by_kind": {
+    "clippy": 6,
+    "fmt": 1,
+    "guard": 1,
+    "rustc": 6,
+    "verus": 1
+   },
+   "hits": 1162,
+   "ledger_after": {
+    "root": "dd916962a5ef484d7ffeee9cc9e890d24294ee8f19703b66d50e606139cbbc6a",
+    "size": 1203
+   },
+   "ledger_before": {
+    "root": "22464002ac8a148185bdabad4ad91cdff56c11478f23837979d4ad014e212c78",
+    "size": 1188
+   },
+   "nodes": 1177,
+   "pr": 58,
+   "ref": null,
+   "slowest": [
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 62.609
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 48.297
+    },
+    {
+     "name": "rustc:bingo:embed-bitcode=no",
+     "secs": 30.892
+    },
+    {
+     "name": "verus:bingo-core",
+     "secs": 26.222
+    },
+    {
+     "name": "clippy:bingo:embed-bitcode=no",
+     "secs": 16.894
+    }
+   ],
+   "state": "accepted",
+   "t0_ms": 638.3,
+   "t1_ms": 9.0,
+   "t2_sum_ms": 222700.0,
+   "t2_wall_ms": 62610.0,
+   "upload_bytes": 243847660,
+   "upload_ms": 277.4
+  },
+  {
+   "desc": "Cargo.lock one-patch change crc32fast 1.5.3 -> 1.5.2 (upgrade generic-array 0.14.9 unresolvable, see first_attempt)",
+   "exp": "d",
+   "frontier": 36,
+   "frontier_by_kind": {
+    "build-run": 2,
+    "clippy": 6,
+    "guard": 1,
+    "plan": 1,
+    "rustc": 26
+   },
+   "hits": 1141,
+   "ledger_after": {
+    "root": "cc0ecbf32911365ad9a671e12e778183aa1109bc9bebb324c39da89adb388445",
+    "size": 1239
+   },
+   "ledger_before": {
+    "root": "dd916962a5ef484d7ffeee9cc9e890d24294ee8f19703b66d50e606139cbbc6a",
+    "size": 1203
+   },
+   "nodes": 1177,
+   "pr": 59,
+   "ref": null,
+   "slowest": [
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 84.656
+    },
+    {
+     "name": "rustc:bingo:opt-level=3",
+     "secs": 70.485
+    },
+    {
+     "name": "rustc:bingo:embed-bitcode=no",
+     "secs": 51.807
+    },
+    {
+     "name": "plan",
+     "secs": 42.386
+    },
+    {
+     "name": "clippy:bingo:embed-bitcode=no",
+     "secs": 39.385
+    }
+   ],
+   "state": "accepted",
+   "t0_ms": 633.7,
+   "t1_ms": 8.5,
+   "t2_sum_ms": 484200.0,
+   "t2_wall_ms": 84660.0,
+   "upload_bytes": 292181452,
+   "upload_ms": 278.5
+  },
+  {
+   "desc": "no-op rebase (same tree, new commit)",
+   "exp": "a",
+   "frontier": 0,
+   "frontier_by_kind": {},
+   "hits": 1177,
+   "ledger_after": {
+    "root": "4aa8cd8836f80bab010747414f62b1936770d1526dae3c9623b54ce79c1b1c0b",
+    "size": 1177
+   },
+   "ledger_before": {
+    "root": "4aa8cd8836f80bab010747414f62b1936770d1526dae3c9623b54ce79c1b1c0b",
+    "size": 1177
+   },
+   "nodes": 1177,
+   "pr": 60,
+   "ref": null,
+   "slowest": [],
+   "state": "accepted",
+   "t0_ms": 632.3,
+   "t1_ms": 9.0,
+   "t2_sum_ms": 0,
+   "t2_wall_ms": 0.0,
+   "upload_bytes": 0,
+   "upload_ms": 272.6
+  }
+ ]
+}

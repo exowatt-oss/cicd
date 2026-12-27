@@ -1,0 +1,9 @@
+# ~lmnop/.gitconfig (installed by bin/install-sandbox). The clones under /var/tmp/lmnop are
+# created by the app user (./bin/lmnop clone) and group-shared with this worker user.
+[safe]
+	directory = *
+[core]
+	hooksPath = /dev/null
+	sharedRepository = group
+[advice]
+	detachedHead = false

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Prove, as the LMNOP worker, that the sandbox holds (docs/lmnop.md "Sandbox"); exit 0 only if
+# every check passes. Run by bin/as-worker before every agent run, and by hand:
+#   pct exec <ct> -- runuser -u lmnop -- /opt/cicd/agents/lmnop/bin/sandbox-check
+# Read-only; it never prints a secret (it only tests whether things are readable/reachable).
+set -uo pipefail
+fail=0
+ok() { printf 'ok    %s\n' "$*"; }
+bad() { printf 'FAIL  %s\n' "$*"; fail=1; }
+
+me="$(id -un)"
+[[ "$me" == lmnop ]] && ok "running as the worker user ($(id))" || bad "running as $me, not lmnop"
+id -nG | tr ' ' '\n' | grep -qx app && bad "worker is in the app group" || ok "worker is not in the app group"
+
+for f in "${LMNOP_SANDBOX_ENV_FILE:-/etc/cicd/cicd.env}" /etc/cicd/cicd.env.bak-*; do
+  [[ -e "$f" ]] || continue
+  if head -c1 "$f" >/dev/null 2>&1; then bad "can read $f"; else ok "cannot read $f"; fi
+done
+leaked=""
+for v in DATABASE_URL PGPASSWORD PGHOST PGSERVICE WOODPECKER_TOKEN GITHUB_BOT_TOKEN GH_TOKEN SLACK_BOT_TOKEN \
+  S3_SECRET_ACCESS_KEY S3_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY LMNOP_APP_KEY_B64 FAILSAFE_APP_KEY_B64 \
+  SCALESET_TOKEN SWITCHYARD_READ_TOKEN PR_REVIEWER_STATS_TOKEN LLM_API_KEY LMNOP_CLI_ENV_FILE; do
+  printenv "$v" >/dev/null 2>&1 && leaked+=" $v"
+done
+[[ -z "$leaked" ]] && ok "environment has no app database/service credentials" || bad "environment has$leaked"
+
+# Every PostgreSQL the app could use: the platform server, the hosts of the app's *DATABASE_URLs
+# (bin/install-sandbox records their names, never the URLs, in /etc/lmnop-sandbox.dbhosts).
+hosts="${LMNOP_SANDBOX_DB_HOSTS:-postgresql.example.internal $(cat /etc/lmnop-sandbox.dbhosts 2>/dev/null)}"
+hosts="$(printf '%s\n' $hosts | sort -u | tr '\n' ' ')"
+for h in $hosts; do
+  for port in 5432 6432; do
+    if timeout 5 bash -c "exec 3<>/dev/tcp/$h/$port" 2>/dev/null; then
+      bad "can open a TCP connection to $h:$port (database firewall missing)"
+    else
+      ok "cannot connect to $h:$port"
+    fi
+  done
+done
+if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432' 2>/dev/null; then bad "can connect to 127.0.0.1:5432"; fi
+
+guard=/usr/local/libexec/lmnop/exec-guard
+if [[ -x "$guard" && "$(stat -c %U "$guard")" == root && ! -w "$guard" ]]; then
+  ok "exec guard installed root-owned ($guard)"
+else
+  bad "exec guard $guard missing, not root-owned or writable by the worker"
+fi
+ms=/etc/claude-code/managed-settings.json
+if [[ -r "$ms" && "$(stat -c %U "$ms")" == root && ! -w "$ms" ]] && grep -q "$guard" "$ms"; then
+  ok "managed Claude Code settings wire the guard ($ms)"
+else
+  bad "$ms missing, writable, or not wiring $guard"
+fi
+probe='{"tool_name":"Bash","tool_input":{"command":"pytest -q"},"cwd":"/var/tmp"}'
+if [[ -x "$guard" ]] && printf '%s' "$probe" | "$guard" 2>/dev/null | grep -q '"deny"'; then
+  ok "exec guard denies \`pytest -q\`"
+else
+  bad "exec guard does not deny \`pytest -q\`"
+fi
+work=/var/tmp/lmnop
+if [[ -d "$work" && -w "$work" && "$(stat -c %G "$work")" == lmnop ]]; then ok "$work is the shared work dir"; else bad "$work missing or not group lmnop"; fi
+if [[ "$fail" == 0 ]]; then echo "sandbox ok"; else echo "SANDBOX INCOMPLETE"; fi
+exit "$fail"

@@ -1,0 +1,37 @@
+#!/usr/sbin/nft -f
+# /etc/lmnop-sandbox.nft — the LMNOP worker user (`lmnop`) may not open a connection to any
+# PostgreSQL / PgBouncer, to the app database host on any port, or to anything on loopback (the
+# cicd web app, a local database). Everything else (the LLM gateway, GitHub, the Woodpecker API
+# for nothing it holds a token for) stays reachable. Loaded by lmnop-sandbox-firewall.service
+# after nftables.service (whose /etc/nftables.conf flushes the ruleset). Installed by
+# /opt/cicd/agents/lmnop/bin/install-sandbox, which fills in @DB_V4@/@DB_V6@ from the app's
+# DATABASE_URL host and postgresql.example.internal.
+table inet lmnop_sandbox
+delete table inet lmnop_sandbox
+table inet lmnop_sandbox {
+	set db_v4 {
+		type ipv4_addr
+		@DB_V4@
+	}
+	set db_v6 {
+		type ipv6_addr
+		@DB_V6@
+	}
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		# Only packets from a full socket owned by the worker; everything else (other users,
+		# kernel-generated replies, SYN-ACKs from listeners) never enters the worker chain.
+		meta skuid "lmnop" jump worker
+	}
+	chain worker {
+		# A local stub resolver (127.0.0.53 on hosts with systemd-resolved) stays usable.
+		oifname "lo" meta l4proto { tcp, udp } th dport 53 accept
+		oifname "lo" meta l4proto tcp reject with tcp reset
+		oifname "lo" meta l4proto udp reject
+		ip daddr @db_v4 meta l4proto tcp reject with tcp reset
+		ip daddr @db_v4 reject
+		ip6 daddr @db_v6 meta l4proto tcp reject with tcp reset
+		ip6 daddr @db_v6 reject
+		tcp dport { 5432-5439, 6432-6439 } reject with tcp reset
+	}
+}

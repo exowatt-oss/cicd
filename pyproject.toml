@@ -1,0 +1,33 @@
+# Top-level project: ONLY the agent surface's runtime (agents/lmnop, the LMNOP agent).
+#
+# The platform's agent units run `uv run --frozen python -m agent_runtime.handlers.cron` from
+# WorkingDirectory=/opt/cicd/agents/lmnop; uv walks UP to this file (never into backend/), so
+# `agent-runtime` must be declared here, not in backend/pyproject.toml (app-platform#237).
+# The web app, the scheduled tasks and the LMNOP CLI keep running from backend/ with its own
+# pyproject + uv.lock (`uv run --directory backend …`); this is deliberately NOT a uv workspace,
+# so backend/ stays a standalone project and its lockfile is untouched by this one.
+[project]
+name = "cicd-agents"
+version = "0.1.0"
+description = "cicd agent surface: the LMNOP daily CI-fixing agent (agents/lmnop)"
+requires-python = ">=3.12"
+dependencies = [
+    # Major-pinned range from the internal devpi index (never a git URL / SHA): minor and
+    # patch releases flow in on the next lock refresh; 2.0.0 waits for a deliberate bump.
+    # Floor 1.17.1: it requires claude-agent-sdk >= 0.2.181 (Claude Code CLI 2.1.323). The
+    # gateway serves Opus/Sonnet 5.6 only to CLI >= 2.1.323; an older CLI is sent to 5.5.
+    "agent-runtime>=1.17.1,<2.0.0",
+]
+
+[tool.uv]
+# Virtual project: `uv sync` installs the dependencies only (nothing to build here).
+package = false
+
+[[tool.uv.index]]
+# Only this file (the LMNOP agent) needs it: `agent-runtime` is published to the reference
+# deployment's index, which proxies PyPI, so everything else resolves through it too. The web
+# app (backend/) locks against plain PyPI and never sees this index. Replace the URL with your
+# own mirror if you host one, or drop `agent-runtime` for the upstream build if you do not.
+name = "exowatt"
+url = "https://pypi.dev.exowatt.com/exowatt/stable/+simple/"
+default = true

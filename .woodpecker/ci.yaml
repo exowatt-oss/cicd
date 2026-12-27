@@ -1,0 +1,74 @@
+# Woodpecker CI — failsafe lane (CT 152 server, Dagger engine VMs 153/154).
+#
+# Same checks as GitHub Actions' Tests workflow (.github/workflows/tests.yml →
+# the org's reusable tests.yml); GitHub Actions stays primary. Status context:
+# ci/woodpecker/<event>/ci. Not a required check. Steps run in parallel
+# (`depends_on: []`).
+#
+# Runbook: Exowatt-Labs/proxmox-management docs/runbooks/ci-failsafe.md
+# Module:  exowatt-oss/ci-dagger (pinned tag; `ci-dagger` is the engine-VM
+#          wrapper: local git mirror, no Dagger Cloud, traces to Tempo).
+#
+# NOTE: every shell `$` is written `$$` (Woodpecker substitutes at compile time).
+
+labels:
+  tier: "0"
+
+when:
+  - event: pull_request
+  - event: [push, manual]
+    branch: main
+    # An MBS T2 job (manual pipeline with MBS_JOB, .woodpecker/mbs-verify.yaml) or an LMNOP verify job
+    # (LMNOP_VERIFY, lmnop-verify.yaml) is not a CI run.
+    evaluate: '(MBS_JOB == nil || MBS_JOB == "") && (LMNOP_VERIFY == nil || LMNOP_VERIFY == "")'
+
+steps:
+  # Backend: uv sync (devpi via pyproject's [[tool.uv.index]]), then the
+  # caller's backend-run-tests verbatim. No database, as on GitHub Actions
+  # (backend-postgres: false): the CICD_TEST_DATABASE_URL tests skip there too.
+  - name: backend
+    image: bash
+    depends_on: []
+    environment:
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - >-
+        ci-dagger v0.9.0 python-uv --src=. --repo=cicd --dir=backend
+        --run='uv run ruff check && uv run pytest -q'
+        --dep-cache=registry.example.com/cache
+        --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
+        --test-workers=2
+
+  # MBS (Merkle Build Service) client + shared verification library (mbs/, stdlib only):
+  # unit tests on plain Python; git + ssh-keygen for the recorder/signing tests.
+  - name: mbs
+    image: bash
+    depends_on: []
+    environment:
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - >-
+        ci-dagger v0.9.0 python-plain --src=. --repo=cicd --dir=mbs
+        --apt=git,openssh-client
+        --run='python -m unittest discover -s tests'
+        --dep-cache=registry.example.com/cache
+        --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
+        --test-workers=2
+
+  # Frontend: npm ci, build, test (the reusable gate's frontend job, Node 22).
+  - name: frontend
+    image: bash
+    depends_on: []
+    environment:
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      - >-
+        ci-dagger v0.9.0 npm --src=. --repo=cicd --dir=frontend --node=22
+        --scripts=build,test
+        --npm-registry=https://npm.dev.exowatt.com/
+        --dep-cache=registry.example.com/cache
+        --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
+        --test-workers=2

@@ -1,0 +1,29 @@
+{
+  "body": "{\"repo\":{\"full_name\":\"Exowatt-Labs/bingo\"},\"pipeline\":{\"event\":\"pull_request\",\"branch\":\"main\"}}",
+  "headers": {
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Content-Digest": [
+      "sha-256=:uDLS9zJDh5BvAyYDEAIPAYTiIIGzm0kRes2J791midY=:"
+    ],
+    "Content-Length": [
+      "95"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "Signature": [
+      "woodpecker-ci-extensions=:8HHl+9k/+PRCIkJE/sJOJin49BiJPQoyNkJ5DKAU2cu6c7tOD+mP6WHCFOhB6q4tpUwu7W0jLHgLGEbBHQbgAg==:"
+    ],
+    "Signature-Input": [
+      "woodpecker-ci-extensions=(\"@request-target\" \"content-digest\");created=1793021309;alg=\"ed25519\""
+    ],
+    "User-Agent": [
+      "Go-http-client/1.1"
+    ]
+  },
+  "method": "POST",
+  "path": "/api/rr/v1/woodpecker/config?x=1",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\n-----END PUBLIC KEY-----\n"
+}

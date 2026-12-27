@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# agent-cron@lmnop.service's ExecStart (app-manifest.yml: agents[lmnop].cron.command), every
+# 15 minutes, from WorkingDirectory=/opt/cicd/agents/lmnop with the unit's AGENT_* env.
+#
+# 1. The schedule gate, no model involved: `lmnop tick-gate` reads the run schedule set in the
+#    console's LMNOP tab (Postgres) and, only when a run is due (a slot passed, or "Run now"),
+#    opens the run under an advisory lock and prints its id.
+# 2. Due: run the platform's agent runtime (`python -m agent_runtime.handlers.cron`) with
+#    LMNOP_RUN_ID so run-start / post-run use that run, as the sandboxed `lmnop` user (step 3).
+#    Not due: exit 0 without ever starting the agent runtime, so a quiet tick costs nothing.
+#    Gate error (database down, …): fail the tick (visible in systemctl) and start nothing.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+agent_dir="$(cd "$here/.." && pwd)"
+
+set +e
+run_id="$("$here/lmnop" tick-gate)"
+rc=$?
+set -e
+case "$rc" in
+  0) ;;
+  4) exit 0 ;;
+  *) echo "lmnop tick: gate failed (exit $rc); not starting the agent" >&2; exit "$rc" ;;
+esac
+if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+  echo "lmnop tick: gate printed no run id; not starting the agent" >&2
+  exit 1
+fi
+
+cd "$agent_dir"
+export LMNOP_RUN_ID="$run_id"
+
+# 2b. Resource guard. The hard cap is lmnop.slice (3 GB, 2 CPUs; agents/lmnop/systemd, installed by
+#     bin/install-caps as root): cgroup limits are hierarchical, so the smallest memory.max on our
+#     cgroup path is what the whole run (agent + parallel repo workers) can use.
+#     No cap at or under LMNOP_MEMORY_CAP (a rebuilt CT, the drop-in lost): one repo at a time,
+#     pinned to 2 CPUs, and say so on the run. Nov 10 2026: run 18's tests took the CT out of memory.
+mem_cap() {
+  local fs="${LMNOP_CGROUP_FS:-/sys/fs/cgroup}" rel d v best=""  # LMNOP_CGROUP_*: tests only
+  rel="$(awk -F: '$1 == "0" { print $3 }' "${LMNOP_CGROUP_SELF:-/proc/self/cgroup}" 2>/dev/null || true)"
+  d="$fs${rel%/}"
+  while :; do
+    v="$(cat "$d/memory.max" 2>/dev/null || true)"
+    if [[ "$v" =~ ^[0-9]+$ ]] && { [[ -z "$best" ]] || (( v < best )); }; then best="$v"; fi
+    [[ "$d" == "$fs" || "$d" != "$fs"/* ]] && break
+    d="$(dirname "$d")"
+  done
+  echo "${best:-max}"
+}
+cap_limit="${LMNOP_MEMORY_CAP:-3221225472}"
+cap="$(mem_cap)"
+prio=(nice -n 15)
+command -v ionice >/dev/null 2>&1 && prio+=(ionice -c 3)
+if [[ "$cap" =~ ^[0-9]+$ ]] && (( cap <= cap_limit )); then
+  echo "lmnop tick: run $run_id memory cap $((cap / 1048576)) MiB (cgroup)" >&2
+else
+  export LMNOP_PARALLEL=1
+  command -v taskset >/dev/null 2>&1 && (( $(nproc) > 2 )) && prio=(taskset -c 0-1 "${prio[@]}")
+  msg="no LMNOP memory cap (cgroup memory.max: $cap; lmnop.slice missing? run agents/lmnop/bin/install-caps as root): working one repo at a time"
+  echo "lmnop tick: $msg" >&2
+  "$here/lmnop" run-log --run-id "$run_id" "$msg" >/dev/null 2>&1 || true
+fi
+# 3. The sandbox (docs/lmnop.md "Sandbox"; installed as root by bin/install-sandbox). The agent and
+#    everything it starts run as the unprivileged `lmnop` user, never as this app user: it cannot
+#    read /etc/cicd/cicd.env, holds no credential but the model gateway key (sudo's env_keep
+#    list), cannot connect to any database (nftables), and its Bash tool refuses to run repository
+#    code (the exec guard, a PreToolUse hook in /etc/claude-code/managed-settings.json). Repository
+#    code runs only through `./bin/lmnop verify` (Dagger on the Roadrunner engine VMs).
+#    2026-11-11: a worker's local pytest ran ExoLoop's conftest against cicd's production DATABASE_URL
+#    and TRUNCATEd it. Fail closed: if any layer is missing, the run fails and nothing starts.
+worker_user="${LMNOP_WORKER_USER:-lmnop}"
+worker=(sudo -n -u "$worker_user" -- "$here/as-worker")
+agent_python="${LMNOP_AGENT_PYTHON:-$agent_dir/../../.venv/bin/python}"
+set +e
+preflight="$("${worker[@]}" true 2>&1)"
+rc=$?
+set -e
+if [[ $rc -ne 0 ]]; then
+  msg="sandbox check failed; not starting the agent (run agents/lmnop/bin/install-sandbox as root): $(printf '%s' "$preflight" | grep -v '^ok ' | tr '\n' ' ' | cut -c1-600)"
+  echo "lmnop tick: run $run_id: $msg" >&2
+  "$here/lmnop" run-log --run-id "$run_id" "$msg" >/dev/null 2>&1 || true
+  AGENT_RUN_SUCCESS=false AGENT_RUN_ERROR="$msg" "$here/lmnop" post-run >/dev/null 2>&1 || true
+  exit 3
+fi
+
+# 4. Hard 45-minute cap (LMNOP_RUN_LIMIT), and low CPU/IO priority: the agent shares this CT with
+#    the cicd web app, whose Woodpecker config endpoint must answer in seconds or every pipeline
+#    fleet-wide errors (Nov 3-5 2026: hung runs starved it for hours). timeout signals sudo, which
+#    relays to the agent; whatever survives is killed with the unit's cgroup when the tick exits. A
+#    run it stops is closed as failed via post-run. The parallel repo workers (LMNOP_PARALLEL
+#    sub-agents, CLAUDE.md step 5) run inside this one process tree, so the cap and the priority
+#    cover them too; `run-start` reports this limit to the agent as hard_stop_at (it reads the same
+#    LMNOP_RUN_LIMIT). The runtime is the repo-root venv's (agent-runtime), started directly: the
+#    worker user cannot (and must not) write to it, so no `uv run` sync.
+limit="${LMNOP_RUN_LIMIT:-45m}"
+set +e
+timeout --kill-after=60 "$limit" "${prio[@]}" "${worker[@]}" \
+  "$agent_python" -m agent_runtime.handlers.cron --name "${AGENT_NAME:-lmnop}"
+rc=$?
+set -e
+if [[ $rc -eq 124 || $rc -eq 137 ]]; then
+  echo "lmnop tick: run $run_id hit the $limit time limit; stopped" >&2
+  AGENT_RUN_SUCCESS=false AGENT_RUN_ERROR="stopped at the $limit run time limit" "$here/lmnop" post-run || true
+fi
+exit "$rc"

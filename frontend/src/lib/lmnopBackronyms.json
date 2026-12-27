@@ -1,0 +1,442 @@
+[
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Nightly",
+   "Obstinate",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends Nightly Obstinate Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Monitors,",
+   "Nudges,",
+   "Optimizes",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Monitors, Nudges, Optimizes Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Methodically",
+   "Neutralizes",
+   "Oscillating",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Methodically Neutralizes Oscillating Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Muzzles",
+   "Noisy,",
+   "Overeager",
+   "Pagers"
+  ],
+  "tail": "",
+  "text": "LMNOP Muzzles Noisy, Overeager Pagers"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Makes",
+   "Nondeterminism",
+   "Obsolete,",
+   "Probably"
+  ],
+  "tail": "",
+  "text": "LMNOP Makes Nondeterminism Obsolete, Probably"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mops up",
+   "Nondeterministic",
+   "Outcomes",
+   "Promptly"
+  ],
+  "tail": "",
+  "text": "LMNOP Mops up Nondeterministic Outcomes Promptly"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Merges",
+   "Nothing,",
+   "Only",
+   "Proposes"
+  ],
+  "tail": "",
+  "text": "LMNOP Merges Nothing, Only Proposes"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mostly",
+   "Nukes",
+   "Obnoxious",
+   "Pauses"
+  ],
+  "tail": "",
+  "text": "LMNOP Mostly Nukes Obnoxious Pauses"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mitigates",
+   "Nagging",
+   "Outages",
+   "Patiently"
+  ],
+  "tail": "",
+  "text": "LMNOP Mitigates Nagging Outages Patiently"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Measures,",
+   "Nitpicks,",
+   "Opens",
+   "PRs"
+  ],
+  "tail": "",
+  "text": "LMNOP Measures, Nitpicks, Opens PRs"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Maintains",
+   "Nightly",
+   "Order in",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Maintains Nightly Order in Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Minimizes",
+   "Needless",
+   "Overnight",
+   "Pain"
+  ],
+  "tail": "",
+  "text": "LMNOP Minimizes Needless Overnight Pain"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Massages",
+   "Naughty",
+   "Old",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Massages Naughty Old Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mutes",
+   "Noisy,",
+   "One-off",
+   "Panics"
+  ],
+  "tail": "",
+  "text": "LMNOP Mutes Noisy, One-off Panics"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Makes",
+   "Neat,",
+   "One-per-repo",
+   "PRs"
+  ],
+  "tail": "",
+  "text": "LMNOP Makes Neat, One-per-repo PRs"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Nondeterministic,",
+   "Order-dependent",
+   "Pytests"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends Nondeterministic, Order-dependent Pytests"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Methodically",
+   "Nukes",
+   "Overlong",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Methodically Nukes Overlong Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mercilessly",
+   "Nixes",
+   "Overlong",
+   "Phases"
+  ],
+  "tail": "",
+  "text": "LMNOP Mercilessly Nixes Overlong Phases"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mostly",
+   "Notices",
+   "Other",
+   "People's"
+  ],
+  "tail": "flakes",
+  "text": "LMNOP Mostly Notices Other People's flakes"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Neglected,",
+   "Occasionally",
+   "Passing"
+  ],
+  "tail": "tests",
+  "text": "LMNOP Mends Neglected, Occasionally Passing tests"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Makes",
+   "Nightly",
+   "Ops",
+   "Pleasant"
+  ],
+  "tail": "",
+  "text": "LMNOP Makes Nightly Ops Pleasant"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Marshals",
+   "Never-ending",
+   "Orchestration",
+   "Pileups"
+  ],
+  "tail": "",
+  "text": "LMNOP Marshals Never-ending Orchestration Pileups"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Meticulously",
+   "Nurses",
+   "Overworked",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Meticulously Nurses Overworked Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Moonlights",
+   "Nightly",
+   "On",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Moonlights Nightly On Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mind-reads",
+   "Nondeterministic",
+   "Output",
+   "Patterns"
+  ],
+  "tail": "",
+  "text": "LMNOP Mind-reads Nondeterministic Output Patterns"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends,",
+   "Never",
+   "Overwrites,",
+   "Proposes"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends, Never Overwrites, Proposes"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Maps",
+   "Noise,",
+   "Opens",
+   "Patches"
+  ],
+  "tail": "",
+  "text": "LMNOP Maps Noise, Opens Patches"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mines",
+   "Nightly",
+   "Outcomes for",
+   "Patterns"
+  ],
+  "tail": "",
+  "text": "LMNOP Mines Nightly Outcomes for Patterns"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Nearly",
+   "Overlooked",
+   "Problems"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends Nearly Overlooked Problems"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Makes",
+   "Notes,",
+   "Opens",
+   "PRs"
+  ],
+  "tail": "",
+  "text": "LMNOP Makes Notes, Opens PRs"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mainly",
+   "Narrows",
+   "Overly-long",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Mainly Narrows Overly-long Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Manages",
+   "Noisy",
+   "Orchestration",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Manages Noisy Orchestration Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Moves",
+   "Needles,",
+   "Opens",
+   "PRs"
+  ],
+  "tail": "",
+  "text": "LMNOP Moves Needles, Opens PRs"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Nagging",
+   "Ops",
+   "Papercuts"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends Nagging Ops Papercuts"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Minimizes",
+   "Nail-biting",
+   "On",
+   "Pushes"
+  ],
+  "tail": "",
+  "text": "LMNOP Minimizes Nail-biting On Pushes"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mends",
+   "Neglected",
+   "Old",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Mends Neglected Old Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Munches",
+   "Nasty",
+   "Orange",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Munches Nasty Orange Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Mildly",
+   "Nags",
+   "Over",
+   "Pipelines"
+  ],
+  "tail": "— then fixes them",
+  "text": "LMNOP Mildly Nags Over Pipelines — then fixes them"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Makes",
+   "Nobody",
+   "Overthink",
+   "Pipelines"
+  ],
+  "tail": "",
+  "text": "LMNOP Makes Nobody Overthink Pipelines"
+ },
+ {
+  "words": [
+   "LMNOP",
+   "Maybe",
+   "Nothing's",
+   "On",
+   "Purpose"
+  ],
+  "tail": "but the flakes are",
+  "text": "LMNOP Maybe Nothing's On Purpose but the flakes are"
+ }
+]

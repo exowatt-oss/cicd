@@ -1,0 +1,27 @@
+# /etc/systemd/system/lmnop.slice — the hard resource cap for the whole LMNOP agent run (the agent,
+# its parallel repo workers and every test/build they start). agent-cron@lmnop.service runs in
+# this slice via the drop-in next to this file; installed on the CT by ../bin/install-caps (root).
+#
+# Why: the agent shares CT 1166 (8 GB, 4 vCPU) with the cicd web app, whose Woodpecker config
+# endpoint must answer in seconds. On 2026-11-10 LMNOP run 18's local verification (jest with 2
+# workers + a full pytest with coverage) took the CT out of memory (65 MB free, load 23) and the
+# console stopped loading. cgroup v2 limits are hierarchical: nothing under this slice can use more
+# than MemoryMax together, whatever the platform-rendered unit's own (CT-sized) MemoryMax says.
+#
+# MemoryHigh == MemoryMax and no swap: app-platform#516 showed MemoryHigh < MemoryMax (or swap)
+# livelocks a cgroup in reclaim instead of OOM-killing the offender. The kernel OOM-kills inside
+# this slice only (the biggest process: a runaway test), never the web app.
+[Unit]
+Description=LMNOP agent resource cap (cicd; docs/lmnop.md)
+Before=slices.target
+
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=3G
+MemoryMax=3G
+MemorySwapMax=0
+CPUAccounting=yes
+CPUQuota=200%
+CPUWeight=20
+IOWeight=10
+TasksMax=2048

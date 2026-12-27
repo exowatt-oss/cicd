@@ -1,0 +1,49 @@
+version: "3"
+tasks:
+  default:
+    cmds:
+      - task --list
+    silent: true
+
+  dev:
+    desc: Run backend (demo data) + frontend for local development, in two terminals.
+    cmds:
+      - echo "task dev:backend    # FastAPI on :8000 (CICD_DEMO_MODE=true serves sample upstreams)"
+      - echo "task dev:frontend   # Vite on :5173 (proxies /api → :8000)"
+
+  dev:backend:
+    desc: Start FastAPI with hot-reload on :8000.
+    dir: backend
+    cmds:
+      - uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  dev:frontend:
+    desc: Start Vite on :5173 (proxies /api → :8000).
+    dir: frontend
+    cmds:
+      - npm run dev
+
+  install:
+    desc: Sync backend deps + install frontend deps.
+    cmds:
+      - cd backend && uv sync
+      - cd frontend && npm install
+
+  test:
+    desc: Run all tests.
+    cmds:
+      - cd backend && uv run pytest -q
+      - cd frontend && npm test
+
+  lint:
+    desc: Lint + typecheck everything.
+    cmds:
+      - cd backend && uv run ruff check . && uv run ruff format --check .
+      - cd frontend && npm run lint && npm run typecheck
+
+  build:
+    desc: Build the frontend for production (used by deploy-app).
+    dir: frontend
+    cmds:
+      - npm ci
+      - npm run build

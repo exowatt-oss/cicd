@@ -1,0 +1,279 @@
+name: cicd
+description: "CI/CD console: Proxmox scale-set runners, Woodpecker pipelines, Dagger trace waterfalls, the GitHub Actions outage watcher, and the AI PR reviewer's stats"
+owner: astherath
+exowatt_email: farce@exowatt.com
+team: software
+
+runtime: python
+# `--directory backend` keeps the runtime working dir at the repo root so the
+# backend resolves frontend/dist relative to the repo.
+entrypoint: "uv run --directory backend uvicorn app.main:app --host 0.0.0.0 --port 8000"
+port: 8000
+healthcheck: /api/healthz
+
+# http: the console. agent: LMNOP, the daily CI-fixing agent (agents/lmnop, docs/lmnop.md).
+surfaces: [http, agent]
+
+# git: the LMNOP agent clones repos and pushes its fix branches (lmnop/…).
+system_deps: [git]
+# Postgres (platform-provisioned, native; via the lab transaction pooler) holds
+# the outage watcher's state, samples and audit log, and the MBS (Merkle Build Service)
+# ledger and submissions. minio = the platform's S3 bucket (SeaweedFS): MBS content-addressed
+# blobs and source tarballs (S3_ENDPOINT_URL / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY / S3_BUCKET
+# are injected by the platform). Everything else stays a read-only proxy over the CI systems.
+services: [postgres, minio]
+
+# Platform-edge Google SSO. Browsers are gated by oauth2-proxy; Bearer requests
+# to /api/* reach the app and are verified by exowatt-app-auth (Google ID tokens
+# or platform gateway JWTs). Only /api/healthz, /api/readyz and /preview are public, plus the
+# MBS release artifacts (content-addressed, served only for verified trees of opted-in repos;
+# the bingo CT deploys from them without credentials) and GET /api/mbs/v1/version (versions,
+# digests and the log public key; the CLI checks it before it holds a token). The Woodpecker
+# configuration extension authenticates by Woodpecker's ed25519 request signature (app.wpconfig).
+auth:
+  enabled: true
+  api_auth: both
+  allow_paths_unauthenticated:
+    - /api/mbs/v1/artifacts/*
+    - /api/mbs/v1/version
+    - /api/rr/v1/woodpecker/config
+
+api:
+  openapi_path: /api/openapi.json
+  gateway: contributors
+
+# Runtime secrets (values never committed; set on the container via the
+# platform's runtime-secret path). Source files are recorded in
+# reports/ci-failsafe-2026-10-05/STATE.md under "## cicd app".
+secrets:
+  - SCALESET_TOKEN     # Bearer for the pve-scaleset controller /api/state + /metrics
+  - WOODPECKER_TOKEN   # Woodpecker API token (admin: reads; the watcher sets ci_failsafe_deploy + creates pipelines)
+  - FAILSAFE_APP_KEY_B64  # GitHub App exowatt-ci-failsafe private key (PEM, base64)
+  - SLACK_BOT_TOKEN    # Slack app "CICD App" bot token (notifier; off until SLACK_ENABLED)
+  - PR_REVIEWER_STATS_TOKEN  # Bearer for gh-pr-reviewer's /api/v1/stats (PR Reviewer page; read-only)
+  - GITHUB_BOT_TOKEN   # exowatt-woodpecker-bot GitHub OAuth token (repo, read:org): Roadrunner onboarding (docs/roadrunner.md)
+  - LMNOP_APP_KEY_B64  # GitHub App LMNOP private key (PEM, base64, one line): the agent's PR identity (docs/lmnop.md)
+  - SWITCHYARD_READ_TOKEN  # read-only GET/HEAD service identity for switchyard.apps.exowatt.com (app.deps; docs/index.md#access)
+
+# Non-secret upstream locations. An unset URL (or a URL whose token is unset)
+# renders as "not connected yet" in the UI instead of an error.
+env:
+  SCALESET_URL: "http://192.0.2.16:9464"   # pve-scaleset controller (VM 151, pve-03)
+  WOODPECKER_URL: "https://ci.dev.exowatt.com"
+  WOODPECKER_PUBLIC_URL: "https://ci.dev.exowatt.com"
+  TEMPO_URL: "http://observability.example.internal:3200"
+  LOKI_URL: "http://loki.example.internal:3100"
+  TRACE_SERVICE_NAMES: "dagger-woodpecker,dagger-gha"
+  # PR Reviewer page: the self-hosted AI PR reviewer's stats API (exowatt-oss/gh-pr-reviewer),
+  # read server-side with PR_REVIEWER_STATS_TOKEN and cached ~45 s.
+  PR_REVIEWER_URL: "https://gh-pr-reviewer.apps.exowatt.com"
+  # Agent build-status API (/api/rr/*, gh rr) and deploy-mode reads: repos in, and members of,
+  # these orgs (docs/roadrunner.md). Exowatt-ExoDyne since the 2026-10-14 org move;
+  # Exowatt-PhysicalAI added 2026-11-17 for the org rename (keep both during transition);
+  # couplet-physical-ai and copper-browser (open-source orgs) since 2026-11-09.
+  RR_API_ORGS: "Exowatt-Labs,Exowatt-EMS,Exowatt-ExoDyne,Exowatt-PhysicalAI,couplet-physical-ai,copper-browser"
+  # Roadrunner onboarding (POST /api/roadrunner/repos, /mode/primary) outside Exowatt-Labs: the org was renamed
+  # Exowatt-ExoDyne -> Exowatt-PhysicalAI (2026-11-17); repos created after the rename only answer to the new name.
+  ROADRUNNER_EXTRA_ORGS: "Exowatt-ExoDyne,Exowatt-PhysicalAI"
+  # MBS (Merkle Build Service, /api/mbs/v1): the code defaults are production (presigned blob
+  # URLs on https://s3.example.com, T2 verification as .woodpecker/mbs-verify.yaml pipelines of
+  # Exowatt-Labs/cicd), so MBS_S3_PUBLIC_ENDPOINT / MBS_WOODPECKER_REPO are not set here: the
+  # platform caps a manifest at 50 env entries.
+  # Outage watcher (app.watcher; Outage Monitor tab). GitHub App exowatt-ci-failsafe
+  # (owned by Exowatt-EMS, installable on any account; installations: Exowatt-EMS
+  # 168556923, Exowatt-Labs 168650303, Exowatt-ExoDyne 171467725 — looked up per repo owner):
+  # actions:write, statuses:write, contents:read.
+  # WATCH_REPOS syntax and options: docs/outage-watcher.md.
+  # Lane intent (app.watcher.intent): every tick snapshots the deploy lanes to this file, outside
+  # the database; lanes that vanish from the store (2026-11-11: an external TRUNCATE) are restored.
+  WATCH_INTENT_PATH: "/home/app/.local/state/cicd/watch-intent.json"
+  FAILSAFE_APP_ID: "5212390"
+  FAILSAFE_INSTALLATION_ID: "168556923"
+  # Every repo with a merged + drilled .woodpecker/deploy.yaml (ci-dagger failsafe
+  # interlock with the same workflow list). The trip is global, so each entry must make
+  # probe_missing_run expect a deploy run exactly when GitHub starts one: `;ignore=` copies
+  # the deploy workflow's paths-ignore (feads), `;paths=` its paths allow-list (PhiMech), `;after=` marks a workflow_run deploy
+  # (AutoGen-Fab-Out-Assembly: after Tests), and GitHub Actions' own GITHUB_TOKEN commits
+  # (System-Sizing's optics-freshness bot) are never expected to deploy.
+  # Next50 (2026-10-07, all 47 drilled; unifi-control-plane deploys on workflow_run after its
+  # three gates; weekly-reports via deploy.yml): WATCH_REPOS_2 tail, _3, _4. A 30-day replay of
+  # their main pushes (863) found none without a deploy run except pushes made before the
+  # deploy workflow existed (PhiFactory, P3-PLC-Simulator, Floor, qidi-max4-mcp).
+  # Not watched: optical-system (lane PR #325 not merged); CI only (no lane deploy, no switch):
+  # Infrastructure, cloud-ems-api, shlink-dashboard (share-api watched since wave 3).
+  # Not watched since 2026-10-08: PhiFactory (always-on devbox hosting; deploy-app.yml is
+  # workflow_dispatch-only and .woodpecker/deploy.yaml only verifies the devbox release).
+  # Not watched since 2026-10-13: eyeinthesky (Tuesday moved to AWS; deploy-aws.yml is its only
+  # deploy, deploy-app.yml and .woodpecker/deploy.yaml were deleted; Roadrunner runs ci only).
+  # WATCH_REPOS: "Owner/name=deploy.yml[|other.yml][;ignore=glob|… or ;paths=glob|…][;after=tests.yml],…"
+  WATCH_REPOS: "Exowatt-EMS/cloud-ems-ui=ecr-image.yml,Exowatt-EMS/exowatt-agent-core=deploy.yml;ignore=,Exowatt-Labs/lightspeed=deploy-prod-v2.yml;ignore=,Exowatt-Labs/fluxbots=deploy.yml;ignore=,Exowatt-Labs/pcu-platform=deploy-app.yml;ignore=,Exowatt-Labs/reports=deploy-app.yml;ignore=,Exowatt-Labs/inventory-management=deploy-app.yml;ignore=,Exowatt-Labs/p3certification=deploy-app.yml;ignore=,Exowatt-Labs/FCC=deploy-app.yml;ignore=,Exowatt-Labs/legal-tracker=deploy-app.yml;ignore=,Exowatt-Labs/hyperv-manager=deploy-app.yml;ignore=,Exowatt-Labs/program-sync=deploy-app.yml;ignore=,Exowatt-Labs/watchtower=deploy-app.yml;ignore=,Exowatt-Labs/intern-program=deploy-app.yml;ignore=,Exowatt-Labs/kiosk=deploy-app.yml;ignore=,Exowatt-Labs/hfss-calorimeter=deploy.yml;ignore=,Exowatt-Labs/project-abundance-site=deploy.yml;ignore=,Exowatt-Labs/exo-ani=deploy-app.yml;ignore="
+  WATCH_REPOS_2: "Exowatt-Labs/kombucha=deploy-app.yml;ignore=,Exowatt-Labs/hypergoose=deploy-app.yml;ignore=,Exowatt-Labs/Forge=deploy-app.yml;ignore=,Exowatt-Labs/nlr-exowatt=deploy-app.yml;ignore=,Exowatt-Labs/simulink-systemmodel-dashboard=deploy-app.yml;ignore=,Exowatt-Labs/ea-board=deploy-app.yml;ignore=,Exowatt-Labs/System-Sizing=deploy-static.yml;ignore=,Exowatt-Labs/feads=deploy-app.yml;ignore=docs/**|engdocs/**|exowatt-docs/**|mkdocs.yml|docs-requirements.txt|**/*.md,Exowatt-Labs/AutoGen-Fab-Out-Assembly=deploy-app.yml;after=status:ci/woodpecker/push/ci,Exowatt-Labs/cicd=deploy-app.yml;ignore=,Exowatt-Labs/feedback-hub=deploy-app.yml;ignore=,Exowatt-Labs/emu-bench=deploy-app.yml;ignore=,Exowatt-Labs/drone=deploy-app.yml;ignore=,Exowatt-Labs/hx-design-loop=deploy-app.yml;ignore=,Exowatt-Labs/tea-qa=deploy-app.yml;ignore=,Exowatt-Labs/exopulse=deploy-app.yml;ignore=,Exowatt-Labs/exowatt-landing-page=deploy-app.yml;ignore=,Exowatt-Labs/zilker-room=deploy-app.yml;ignore="
+  WATCH_REPOS_3: "Exowatt-Labs/blog-studio=deploy-app.yml;ignore=,Exowatt-Labs/ExoDAIP=deploy-app.yml;ignore=,Exowatt-Labs/ip-management=deploy-app.yml;ignore=,Exowatt-Labs/Nebula-XRT=deploy-app.yml;ignore=,Exowatt-Labs/Hive-Tolerance=deploy-app.yml;ignore=,Exowatt-Labs/MH-Web=deploy-app.yml;ignore=,Exowatt-Labs/MH-Report-Orchestrator=deploy-app.yml;ignore=,Exowatt-Labs/platform-ops=deploy-app.yml;ignore=,Exowatt-Labs/relationship-desk=deploy-app.yml;ignore=,Exowatt-Labs/bingo=deploy-app.yml;ignore=,Exowatt-Labs/weekly-reports=deploy.yml;ignore=,Exowatt-Labs/power-systems-sourcing=deploy-app.yml;ignore=,Exowatt-Labs/reliahard=deploy-app.yml;ignore=,Exowatt-Labs/slack-mcp=deploy-app.yml;ignore=,Exowatt-Labs/proxmox-monitor=deploy-app.yml;ignore=,Exowatt-Labs/unifi-control-plane=deploy-app.yml;after=tests.yml|quality.yml|security-scan.yml,Exowatt-Labs/ats=deploy-app.yml;ignore=,Exowatt-Labs/Floor=deploy-app.yml;ignore="
+  WATCH_REPOS_4: "Exowatt-Labs/qidi-max4-mcp=deploy-app.yml;ignore=,Exowatt-Labs/showcase=deploy-app.yml;ignore=,Exowatt-Labs/isaac=deploy-app.yml;ignore=,Exowatt-Labs/ems-mission-control=deploy-app.yml;ignore=,Exowatt-Labs/spend-report=deploy-app.yml;ignore=,Exowatt-Labs/site-simulator-manager=deploy-app.yml;ignore=,Exowatt-Labs/project-kepler=deploy-app.yml;ignore=,Exowatt-Labs/sic-crucible-sourcing=deploy-app.yml;ignore=,Exowatt-Labs/application-register=deploy-app.yml;ignore=,Exowatt-Labs/ap-invoice-vault=deploy-app.yml;ignore=,Exowatt-Labs/site-diligence=deploy-app.yml;ignore=,Exowatt-Labs/exo-ani-bot=deploy-app.yml;ignore=,exowatt-oss/gh-pr-reviewer=deploy-app.yml;ignore=,Exowatt-Labs/xos=deploy-app.yml;ignore=,Exowatt-Labs/grafana-influx-mcp=deploy-app.yml;ignore=,Exowatt-Labs/Prod-Dev-Track=deploy-app.yml;ignore=,Exowatt-Labs/handyman=deploy-app.yml;ignore=,Exowatt-Labs/program-management-playbook=deploy-app.yml;ignore=,Exowatt-Labs/rocky-reports=deploy-static.yml;ignore="
+  WATCH_REPOS_5: "Exowatt-Labs/run-command-center=deploy-app.yml;ignore=,Exowatt-Labs/commercial-dashboard=deploy-app.yml;ignore=,Exowatt-Labs/receiver-test-analyzer=deploy-app.yml;ignore=,Exowatt-Labs/model-lab=deploy-app.yml;ignore=,Exowatt-Labs/gale=deploy-app.yml;ignore=,Exowatt-Labs/apps-help-agent=deploy-app.yml;ignore=,Exowatt-Labs/jit-portal=deploy-app.yml;ignore=,Exowatt-Labs/aperture=deploy-app.yml;ignore=,Exowatt-Labs/intern-profiler=deploy-app.yml;ignore=,Exowatt-Labs/whitepapers-site=deploy.yml;ignore=,Exowatt-Labs/procurement=deploy-app.yml;ignore=,Exowatt-Labs/aem-sizing=deploy-app.yml;ignore=,Exowatt-Labs/go2-control=deploy-app.yml;ignore=,Exowatt-Labs/whitepaper-studio=deploy-app.yml;ignore=,Exowatt-Labs/ai-research-hub=deploy-app.yml;ignore=,Exowatt-Labs/hr-dashboard=deploy-app.yml;ignore=,Exowatt-Labs/terrawatt=deploy-app.yml;ignore="
+  WATCH_REPOS_6: "Exowatt-Labs/project-alliance=deploy.yml;ignore=,Exowatt-Labs/Receiver-Sizing=deploy-static.yml;ignore=,Exowatt-Labs/machine-shop=deploy-app.yml;ignore=,Exowatt-Labs/racoon=deploy-app.yml;ignore=,Exowatt-Labs/capex-waterfall=deploy-app.yml;ignore=,Exowatt-Labs/incident-bridge=deploy-app.yml;ignore=,Exowatt-Labs/pcu-analysis=deploy-app.yml;ignore=,Exowatt-Labs/factory-layout=deploy-app.yml;ignore=,Exowatt-Labs/build-plan-sprint=deploy-app.yml;ignore=,Exowatt-Labs/build-scheduling=deploy-app.yml;ignore=,Exowatt-Labs/crucible=deploy-app.yml;ignore=,Exowatt-Labs/mcmaster-proxy=deploy-app.yml;ignore=,Exowatt-Labs/pulse=deploy-app.yml;ignore=,Exowatt-Labs/hive-build=deploy-app.yml;ignore=,Exowatt-Labs/Optical-LCOE=deploy-app.yml;ignore=,Exowatt-Labs/team-budgets=deploy-app.yml;ignore=,Exowatt-Labs/exovault=deploy-app.yml;ignore=,Exowatt-Labs/windchill-mcp=deploy-app.yml;ignore=,Exowatt-Labs/beacon=deploy-app.yml;ignore="
+  WATCH_REPOS_7: "Exowatt-Labs/exoprojects=deploy-app.yml;ignore=,Exowatt-Labs/google-workspace-mcp=deploy-app.yml;ignore=,Exowatt-Labs/phi-hub=deploy-app.yml;ignore=,Exowatt-Labs/work-instructions=deploy-app.yml;ignore=,Exowatt-Labs/central-log-manager=deploy-app.yml;ignore=,Exowatt-Labs/ECM=deploy-app.yml;ignore=,Exowatt-Labs/exo-hermes=deploy-app.yml;ignore=,Exowatt-Labs/exowatt-smtp=deploy-app.yml;ignore=,Exowatt-Labs/platform=deploy-app.yml;ignore=,Exowatt-Labs/unused-apps-auditor=deploy-app.yml;ignore=,Exowatt-Labs/annotation-sso=deploy-app.yml;ignore=,Exowatt-Labs/constellation=deploy.yml;ignore=,Exowatt-Labs/content-hub=deploy-app.yml;ignore=,Exowatt-Labs/ems-deployment-tracker=deploy-app.yml;ignore=,Exowatt-Labs/sld-editor=deploy-app.yml;ignore=,Exowatt-Labs/solar-slots=deploy-app.yml;ignore=,Exowatt-Labs/sun-room=deploy-app.yml;ignore=,Exowatt-Labs/ai-at-exowatt=deploy-app.yml;ignore=,Exowatt-Labs/drone-simulator=deploy-app.yml;ignore="
+  WATCH_REPOS_8: "Exowatt-Labs/rhombus-proxy=deploy-app.yml;ignore=,Exowatt-Labs/spec-hub=deploy-app.yml;ignore=,Exowatt-Labs/apriltag-studio=deploy-app.yml;ignore=,Exowatt-Labs/bearing-degradation-prediction=deploy-app.yml;ignore=,Exowatt-Labs/hardware=deploy-app.yml;ignore=,Exowatt-Labs/project-atom=deploy-app.yml;ignore=,Exowatt-Labs/secrets-service=deploy-app.yml;ignore=,Exowatt-Labs/exopoll=deploy-app.yml;ignore=,Exowatt-Labs/exowatt-people=deploy-app.yml;ignore=,Exowatt-Labs/gateway-status=deploy-app.yml;ignore=,Exowatt-Labs/loto-permits=deploy-app.yml;ignore=,Exowatt-Labs/power-flow=deploy-app.yml;ignore=,Exowatt-Labs/recom-can-console=deploy-app.yml;ignore=,Exowatt-Labs/apps-catalog=deploy-app.yml;ignore=,Exowatt-Labs/atom-live-reports=deploy-app.yml;ignore=,Exowatt-Labs/blower-power-trade-study=deploy-app.yml;ignore=,Exowatt-Labs/directory=deploy-app.yml;ignore=,Exowatt-Labs/ems-dashboard-mock=deploy.yml;ignore=,Exowatt-Labs/eng-toolbox=deploy-app.yml;ignore="
+  WATCH_REPOS_9: "Exowatt-Labs/exocup=deploy-app.yml;ignore=,Exowatt-Labs/pcu-dashboard=deploy-app.yml;ignore=,Exowatt-Labs/power-architecture-calculator=deploy-static.yml;ignore=,Exowatt-Labs/soc2=deploy-app.yml;ignore=,Exowatt-Labs/claude-help-mcp=deploy-app.yml;ignore=,Exowatt-Labs/fluxbots-edge=deploy-app.yml;ignore=,Exowatt-Labs/github-webhook-relay=deploy-app.yml;ignore=,Exowatt-Labs/hive2-demo=deploy-app.yml;ignore=,Exowatt-Labs/mention-monitor=deploy-app.yml;ignore=,Exowatt-Labs/p3-demand=deploy-app.yml;ignore=,Exowatt-Labs/zoom-room-signage=deploy-app.yml;ignore=,Exowatt-Labs/forge-tracker=deploy-app.yml;ignore=,Exowatt-Labs/p3-watch=deploy-app.yml;ignore=,Exowatt-Labs/team-activity=deploy-app.yml;ignore="
+  WATCH_REPOS_10: "Exowatt-Labs/apps-overview=deploy-app.yml;ignore=,Exowatt-Labs/atom-report=deploy-app.yml;ignore=,Exowatt-Labs/flowmeter-selector=deploy-static.yml;ignore=,Exowatt-Labs/hfss-sop=deploy-static.yml;ignore=,Exowatt-Labs/materials-rd=deploy-app.yml;ignore=,Exowatt-Labs/MiniHive-Handbook=deploy-static.yml;ignore=,Exowatt-Labs/mission-control=deploy-static.yml;ignore=,Exowatt-Labs/nucleus-ops=deploy-static.yml;ignore=,Exowatt-Labs/testcalc=deploy-static.yml;ignore=,Exowatt-Labs/user-guide=deploy-static.yml;ignore="
+  WATCH_REPOS_11: "Exowatt-Labs/epcc=deploy-app.yml;ignore=,Exowatt-Labs/exowatt-landing-page-agent=deploy-app.yml;ignore=,Exowatt-Labs/foundry-ingestion-api=deploy-app.yml;ignore=,Exowatt-Labs/grafanamcp=deploy-app.yml;ignore=,Exowatt-Labs/marketplaces-catalog=deploy-app.yml;ignore=,Exowatt-Labs/pec-tracker=deploy-app.yml;ignore=,Exowatt-Labs/tess-material-selection=deploy-app.yml;ignore=,Exowatt-Labs/usage-monitor=deploy-app.yml;ignore=,Exowatt-Labs/devboxes=deploy-app.yml;ignore="
+  WATCH_REPOS_12: "Exowatt-Labs/physical-ai=deploy-app.yml;ignore=,Exowatt-Labs/site-ems-mcp-guide=deploy-app.yml;ignore=,Exowatt-Labs/site-ems-relay=deploy-app.yml;ignore=,Exowatt-Labs/ExoLoop=deploy-app.yml;ignore=,Exowatt-Labs/xit=deploy-app.yml;ignore=,Exowatt-Labs/forca-updates=deploy-app.yml;ignore=,Exowatt-Labs/share-api=deploy-app.yml;ignore=,Exowatt-Labs/PhiMech=deploy-app.yml;paths=app-manifest.yml|phimech/**|docs/**|site/**|pyproject.toml|.github/workflows/deploy-app.yml"
+  # Continuations WATCH_REPOS_2 … _20 (same syntax; appended at load — a manifest env value is
+  # capped at 1024 chars; _11 … _20 added 2026-10-12 for wave 3). Next100's 94 drilled deploy
+  # repos are in _5 … _9; onboarding-portal, Predictive-maintenance, Fabline are CI-only (no
+  # watch), and gateway-smoke, meshcentral-control, optics-assistant were not onboarded.
+  # The 2026-10-08 pre-enable missing-run/stuck-queue probes were both healthy.
+  # Wave 3 (2026-10-12, each merged + drilled, then flipped roadrunner_first): _10 = B1 static
+  # sites; _11 = B2 provisioning apps + devboxes; _12 = B3/B4 apps (share-api: deploy-app.yml
+  # only — deploy-mcp-edge-worker.yml stays GitHub Actions and unwatched) + PhiMech (deploys
+  # dev; `;paths=` copies deploy-app.yml's on.push.paths allow-list; branch override below).
+  # Wave 3, not watched on purpose:
+  # - Roadrunner-primary: project-nebula-sprint.
+  # - Docs published by Roadrunner (GitHub Actions deploy-docs = manual emergency; no watcher
+  #   fallback for docs): data-scripts, dev-tools, Energy-Mix-Model, it-management,
+  #   org-management, rpi-firebird-module-monitor, rpi_75kw, System_Control_PLC_Code,
+  #   testing-approaches-demo, TOTTControls, drone-aircraft, onboarding-portal,
+  #   outlier-detection-ray-clean, puranjay-dashboard, site-relay-pitch, Surrogate-Model, TESS,
+  #   exowatt-common-marketplace, Exowatt-Foundry, exowatt-foundry-marketplace,
+  #   agents-infrastructure, app-platform, exowatt-engineering-marketplace,
+  #   exowatt-software-marketplace, labview-data-pipeline, MHDT, Octatracker-Controller,
+  #   project-ultron, Raybird-Controller, phi, proxmox-management; Exowatt-EMS: EMS,
+  #   Infrastructure, cloud-ems-api, deployments, site-relay.
+  # - CI only (no Roadrunner deploy): Circuit-Preview, exotree-registry, exowatt-app-auth,
+  #   exowatt-fmus, exowatt-mkdocs, exowatt-ux-library, inventree-inventory-panel,
+  #   KiCAD-MCP-Server, robot-dog, router-signal-study, Circuit-Engine, PhiCad-Platform,
+  #   PhiCad-Studio, product-thread, demo-phimech, Hive-controller, labview-agent,
+  #   logistics-tracker-bot, MH-Perception, optical-kb, pr-report-bot, revstar-data-science-poc,
+  #   TEYU-Chiller, Weather-Station, collin-developer-mcp, dodo-sim, ExoDeploy,
+  #   ExoTree_FrontEnd, phi-router, gh-roadrunner, pve-scaleset, sim-link, inventory-rfid,
+  #   matlab-simulink-ni-linux-driver, ci-dagger, devbox, forca; Exowatt-EMS: galactus.
+  # - Blocked (deploy/publish stays GitHub Actions): devpi token (exowatt-mkdocs,
+  #   exowatt-app-auth, agents-infrastructure), npm token (exowatt-ux-library,
+  #   ems-component-library), Cloudflare token (share-api worker), GHCR write identity
+  #   (Predictive-maintenance, shlink-dashboard), failsafe App install on EMS repos + ECR/SSM
+  #   IAM in Exowatt-EMS/Infrastructure (galactus, cloud-ems-api, site-relay images); owner
+  #   review/fix (project-emu, ems-component-library + ems-contracts osv gate, site-simulator
+  #   image, energy-optimizer site-controller dependency, PhiCad-Studio-Shared dep ref,
+  #   site-relay-pitch manifest name); not ported (PhiCad, PhiView, p3code). Deferred: phi's
+  #   Forca-feed upload (release-binaries.yml) until a byte-for-byte parity run.
+  # Branch overrides: central-log-manager and unused-apps-auditor default to master
+  # (central-log-manager also retains a stale main branch); PhiMech deploys dev.
+  WATCH_BRANCH_OVERRIDES: "Exowatt-Labs/central-log-manager=master,Exowatt-Labs/unused-apps-auditor=master,Exowatt-Labs/PhiMech=dev"
+  WATCH_ACTUATE: "true"
+  # A run still queued after 2 h is a GitHub zombie, not an outage signal (default 24 h).
+  # 2026-10-07: the 15:07Z incident left 4 legal-tracker PR runs queued with no jobs (merged
+  # PRs; cancel → 409, delete → 500) that held the global trip for hours after GitHub
+  # recovered. Status-page signals cover a real outage that long.
+  WATCH_STUCK_QUEUED_MAX_HOURS: "2"
+  # Analytics collector (app.analytics): node-exporter on the Dagger engine VM (VM 153).
+  ENGINE_NODE_EXPORTER_URL: "http://192.0.2.18:9100"
+  # Every Dagger engine VM (proxmox-management deploy/woodpecker): VM 153 dagger-ci (pve-02)
+  # and VM 154 dagger-ci-2 (pve-03, 2026-10-07), 2 agents x 3 workflows each; and the office Mac
+  # mini's Lima VM (2026-12-02 PRs only, 2026-12-03 every event incl. deploys; agents
+  # dagger-ci-mini-1/-2 x 2, its node_exporter forwarded to the Mac's :9101). health=0: it yields
+  # to macOS builds, so the failover probe never counts it as the engine that keeps Roadrunner
+  # up. Read live by /api/engines and sampled per minute by the analytics collector.
+  ENGINE_HOSTS: "VM 153=192.0.2.18,VM 154=192.0.2.19,Mac mini=192.0.2.30:9101;agents=dagger-ci-mini-;health=0"
+  # Automatic failover (docs/roadrunner.md): the apps platform's provisioning-api health. Its
+  # outage is alert-only — GitHub Actions' deploy-app.yml deploys through it too.
+  PROVISIONING_HEALTH_URL: "http://provisioning-api.example.internal:8000/api/health"
+  # Shared Mac mini yield (docs/roadrunner.md): while rr-macos-1 runs a workflow, the mini's
+  # Linux agents (dagger-ci-mini-1/-2, Woodpecker ids 71/72, opt-in filter rr-shared-host:
+  # mac-mini) take no new work; RR_YIELD_AGENTS: "" turns it off.
+  RR_YIELD_AGENTS: "dagger-ci-mini-"
+  RR_YIELD_TO: "rr-macos-1"
+  # GitHub Actions CI workflows whose file names the defaults (ci/test/tests/pr-checks/build) miss
+  # (vs Actions page + Insights). Syntax: "Owner/name=ci:a.yml|b.yml;deploy:c.yml,…".
+  ANALYTICS_GHA_WORKFLOWS: "Exowatt-Labs/Forge=ci:check.yml,Exowatt-Labs/feads=ci:feads-ci.yml"
+  # Slack: #ci-alerts does not exist yet; notifier stays off (dry-run when enabled
+  # without SLACK_DRY_RUN=false). Set SLACK_CHANNEL + SLACK_ENABLED once it does.
+  SLACK_ENABLED: "false"
+  SLACK_DRY_RUN: "true"
+  # LMNOP (docs/lmnop.md). GitHub App `exowatt-lmnop` (contents:write, pull_requests:write,
+  # checks/statuses:read, metadata:read), installations looked up per repo owner. An empty
+  # LMNOP_APP_ID reads as "not configured": the page renders, open-pr refuses to run.
+  LMNOP_APP_ID: "5474941"
+  LMNOP_APP_SLUG: "exowatt-lmnop"
+  # Never analysed, cloned, verified, pushed to or PR'd (case-insensitive). phifactory is also
+  # hard-coded (app.config.LMNOP_ALWAYS_EXCLUDED). ExoLoop is allowed again: repo code only runs in
+  # Dagger now (docs/lmnop.md "Sandbox"), which removed the 2026-11-11 root cause.
+  LMNOP_EXCLUDE_REPOS: "Exowatt-Labs/phifactory"
+  # Hard kill switch on top of the schedule (which is set in the LMNOP tab and stored in
+  # Postgres): "false" makes the tick gate start nothing, "Run now" included. OFF since the
+  # 2026-11-11 incident; turn it back on only after agents/lmnop/bin/install-sandbox has run on
+  # the CT and bin/sandbox-check passes as the worker (docs/lmnop.md "Sandbox").
+  LMNOP_ENABLED: "true"
+  # lmnop-refresh merges LMNOP's own PRs once CI is green on an up-to-date head (docs/lmnop.md).
+  LMNOP_AUTOMERGE: "true"
+  # ...and closes stuck LMNOP PRs (conflicting after an update-branch attempt, red CI on the same
+  # head > 24 h, open > 3 days) so one PR can never block its repo for good. "false" = never close.
+  LMNOP_CLOSE_STUCK: "true"
+  # A run fans out one sub-agent per picked repo (agents/lmnop/CLAUDE.md step 5): at most this
+  # many at once, each time-boxed to LMNOP_REPO_MINUTES, all inside bin/tick's 45-min cap and
+  # lmnop.slice's 3 GB / 2-CPU cap (agents/lmnop/systemd); the workers' code runs in Dagger on
+  # the engine VMs (`lmnop verify`), never here. Without the slice bin/tick forces 1.
+  # 4 since 2026-11-13: the workers are in-process Claude Code sub-agents (anon RSS ~270 MB with
+  # 2), so the CT's memory is not the limit; 2 covered ~12 of ~50 flagged repos per 45-min run.
+  LMNOP_PARALLEL: "4"
+  LMNOP_REPO_MINUTES: "25"
+  # A repo reviewed without a PR (or whose LMNOP PR was closed as stuck) is skipped this long,
+  # unless its default branch goes red again with newer evidence (docs/lmnop.md rule 7); 0 = off.
+  LMNOP_REVIEW_COOLDOWN_HOURS: "72"
+  # Who may change the schedule and press "Run now" (SSO e-mails, comma list); others read.
+  LMNOP_ADMIN_EMAILS: "farce@exowatt.com,tchild@exowatt.com"
+  # The agent's Claude Code CLI (agents/lmnop/manifest.yml pins model claude-opus): reasoning
+  # effort HIGH on every request (sent as output_config.effort=high, adaptive thinking), and
+  # the CLI's own family aliases mapped onto the gateway aliases the per-app key allows.
+  CLAUDE_CODE_EFFORT_LEVEL: "high"
+  ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus"
+  ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet"
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku"
+  ANTHROPIC_SMALL_FAST_MODEL: "claude-haiku"
+
+# The watcher ticks every minute, independent of the web process.
+scheduled_tasks:
+  - label: outage-watch
+    schedule: "* * * * *"
+    command: "uv run --directory backend python -m app.watcher tick"
+  # CI analytics: Woodpecker pipelines, Dagger trace counts, runner VMs, GitHub Actions
+  # runs and engine-host samples into Postgres (read-only towards the CI systems).
+  - label: analytics-collect
+    schedule: "* * * * *"
+    command: "uv run --directory backend python -m app.analytics collect"
+  # LMNOP PR ledger: open/merged/closed + head CI state of the agent's PRs (GitHub reads only).
+  - label: lmnop-refresh
+    schedule: "7,22,37,52 * * * *"
+    command: "uv run --directory backend python -m app.lmnop refresh-prs"
+
+# LMNOP's model access: the platform mints a per-app LiteLLM gateway key scoped to these aliases
+# (LLM_GATEWAY_URL/LLM_API_KEY + ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY in the app env).
+# claude-opus tracks the newest Opus; sonnet/haiku for the Claude
+# Code CLI's own side calls (small/fast model, subagents). The monthly budget is platform-managed.
+llm:
+  models: [claude-opus, claude-sonnet, claude-haiku]
+
+# LMNOP: one Opus agent. Role spec agents/lmnop/CLAUDE.md, runtime config
+# agents/lmnop/manifest.yml (model, run_timeout_s, post_run); `agent-runtime` is declared in the
+# top-level pyproject.toml (the web app and scheduled tasks keep using backend/).
+# How often it runs is NOT here: it is set in the console's LMNOP tab (Postgres). The timer is
+# a 15-minute tick, and `command:` (app-platform#187) replaces the unit's default ExecStart with
+# agents/lmnop/bin/tick (relative to WorkingDirectory=/opt/cicd/agents/lmnop): a schedule gate
+# with no model call that execs the default `uv run --frozen python -m
+# agent_runtime.handlers.cron --name lmnop` only when a run is due (docs/lmnop.md).
+agents:
+  - name: lmnop
+    triggers: [cron]
+    cron:
+      schedule: "*/15 * * * *"
+      command: "./bin/tick"
+
+deploy_mode: lxc
+# Build the new release in a staging copy while the old one keeps serving, then swap and restart
+# (app-platform#416). The default stop-first redeploy took the console down for the whole
+# install + build (49 s on 2026-11-10 09:53:50 -> 09:54:39), several times a day; a tab that
+# navigated in that window got the edge's 502. Any staging problem falls back to stop-first.
+staged_redeploy: true
+websockets: false
+
+repo: Exowatt-Labs/cicd
+build_command: "cd frontend && npm ci && npm run build"

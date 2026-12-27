@@ -1,0 +1,646 @@
+/*
+ * MBS (Merkle Build Service) — pipeline rail, waffle and small controls.
+ * Semantic tokens only (var(--…) from index.css); light + dark follow the theme.
+ */
+
+/* ------------------------------------------------------------------ pipeline rail */
+
+.mbs-rail {
+  --cycle: 6s;
+  --step: 0.6s; /* 7 hops × 0.6 s = 4.2 s of travel, then the deploy glow, then reset */
+  --dot: var(--run);
+  position: relative;
+  /* the travelling dot never creates a scrollbar */
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+
+.mbs-rail__body {
+  position: relative;
+}
+
+.mbs-rail__stations {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0 6px;
+}
+
+/* Track: centre of station 1 to centre of station 8 (each column is 1/8 of the row). */
+.mbs-rail__track {
+  position: absolute;
+  top: 17px;
+  left: calc(100% / 16);
+  right: calc(100% / 16);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--track-strong);
+}
+
+.mbs-rail__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--run);
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mbs-rail__fill[data-tone='fail'] {
+  background: linear-gradient(90deg, var(--ok) 76%, var(--fail));
+}
+
+.mbs-rail__fill[data-tone='ok'] {
+  background: var(--ok);
+}
+
+/* The token: a wrapper as wide as the track slides by its own width, the dot rides its left edge. */
+.mbs-rail__runner {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mbs-rail__dot {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 999px;
+  background: var(--dot);
+  box-shadow:
+    0 0 0 4px var(--run-soft),
+    -14px 0 10px -6px var(--run);
+}
+
+.mbs-rail[data-mode='loop'] .mbs-rail__runner {
+  animation: mbs-travel var(--cycle) cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+.mbs-rail[data-mode='loop'] .mbs-rail__dot {
+  animation: mbs-dot var(--cycle) linear infinite;
+}
+
+.mbs-rail[data-mode='replay'] .mbs-rail__runner {
+  transform: translateX(calc(var(--progress, 0) * 100%));
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mbs-rail[data-mode='replay'][data-done='true'] .mbs-rail__dot {
+  opacity: 0;
+  transition: opacity 300ms ease 200ms;
+}
+
+.mbs-rail[data-mode='loop']:hover .mbs-rail__runner,
+.mbs-rail[data-mode='loop']:hover .mbs-rail__dot,
+.mbs-rail[data-mode='loop']:hover .mbs-station__node,
+.mbs-rail[data-mode='loop']:focus-within .mbs-rail__runner,
+.mbs-rail[data-mode='loop']:focus-within .mbs-rail__dot,
+.mbs-rail[data-mode='loop']:focus-within .mbs-station__node {
+  animation-play-state: paused;
+}
+
+@keyframes mbs-travel {
+  0% {
+    transform: translateX(0);
+  }
+  70%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes mbs-dot {
+  0%,
+  4% {
+    opacity: 0;
+    background: var(--run);
+  }
+  8% {
+    opacity: 1;
+  }
+  62% {
+    background: var(--run);
+  }
+  70% {
+    background: var(--brand);
+    opacity: 1;
+  }
+  88%,
+  100% {
+    background: var(--brand);
+    opacity: 0;
+  }
+}
+
+/* Stations */
+
+.mbs-station {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.mbs-station__node {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    color 240ms ease,
+    box-shadow 240ms ease;
+}
+
+.mbs-station__title {
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.mbs-station__caption {
+  margin-top: 2px;
+  max-width: 15ch;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.mbs-station__step {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Loop: each station lights as the token reaches it (delay = index × hop). */
+.mbs-rail[data-mode='loop'] .mbs-station__node {
+  animation: mbs-lit var(--cycle) ease-out infinite;
+  animation-delay: calc(var(--i) * var(--step) - 0.1s);
+}
+
+.mbs-rail[data-mode='loop'] .mbs-station[data-last='true'] .mbs-station__node {
+  animation-name: mbs-lit-brand;
+}
+
+@keyframes mbs-lit {
+  0% {
+    border-color: var(--run);
+    color: var(--run-ink);
+    background: var(--run-soft);
+    box-shadow: 0 0 0 5px var(--run-soft);
+  }
+  14% {
+    border-color: var(--run);
+    color: var(--run-ink);
+    background: var(--run-soft);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  30%,
+  100% {
+    border-color: var(--border-strong);
+    color: var(--muted);
+    background: var(--surface);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes mbs-lit-brand {
+  0% {
+    border-color: var(--brand);
+    color: var(--brand-text);
+    background: var(--brand-soft);
+    box-shadow: 0 0 0 6px var(--brand-soft);
+  }
+  24% {
+    border-color: var(--brand);
+    color: var(--brand-text);
+    background: var(--brand-soft);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  34%,
+  100% {
+    border-color: var(--border-strong);
+    color: var(--muted);
+    background: var(--surface);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* Replay / static states */
+.mbs-station[data-state='active'] .mbs-station__node {
+  border-color: var(--run);
+  color: var(--run-ink);
+  background: var(--run-soft);
+  box-shadow: 0 0 0 5px var(--run-soft);
+}
+
+.mbs-station[data-state='ok'] .mbs-station__node {
+  border-color: var(--ok);
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+
+.mbs-station[data-state='ok'][data-last='true'] .mbs-station__node {
+  border-color: var(--brand);
+  color: var(--brand-text);
+  background: var(--brand-soft);
+}
+
+.mbs-station[data-state='fail'] .mbs-station__node {
+  border-color: var(--fail);
+  color: var(--fail-ink);
+  background: var(--fail-soft);
+  box-shadow: 0 0 0 5px var(--fail-soft);
+}
+
+.mbs-station[data-state='skip'] .mbs-station__node {
+  border-style: dashed;
+  color: var(--subtle);
+  background: var(--surface-2);
+}
+
+.mbs-station[data-state='skip'] .mbs-station__title,
+.mbs-station[data-state='skip'] .mbs-station__caption {
+  color: var(--subtle);
+}
+
+/* The mark in the corner: status never relies on colour alone. */
+.mbs-station__badge {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+/* Zones above the rail: who does each step. */
+.mbs-zones {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0 6px;
+  margin-bottom: 14px;
+}
+
+.mbs-zone {
+  position: relative;
+  padding-top: 7px;
+  font-size: 11.5px;
+  line-height: 14px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.mbs-zone::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 4px;
+  border: 1px solid var(--border-strong);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+/* ---- narrow: a vertical rail */
+@media (max-width: 767px) {
+  .mbs-zones {
+    display: none;
+  }
+
+  .mbs-rail__stations {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px 0;
+  }
+
+  .mbs-rail__track {
+    top: 18px;
+    bottom: 18px;
+    left: 17px;
+    right: auto;
+    width: 2px;
+    height: auto;
+  }
+
+  .mbs-rail__fill {
+    transform-origin: center top;
+    transform: scaleY(var(--progress, 0));
+  }
+
+  .mbs-rail__fill[data-tone='fail'] {
+    background: linear-gradient(180deg, var(--ok) 76%, var(--fail));
+  }
+
+  .mbs-rail__dot {
+    top: 0;
+    left: 50%;
+    box-shadow:
+      0 0 0 4px var(--run-soft),
+      0 -14px 10px -6px var(--run);
+  }
+
+  .mbs-rail[data-mode='loop'] .mbs-rail__runner {
+    animation-name: mbs-travel-y;
+  }
+
+  .mbs-rail[data-mode='replay'] .mbs-rail__runner {
+    transform: translateY(calc(var(--progress, 0) * 100%));
+  }
+
+  .mbs-station {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    column-gap: 12px;
+    align-items: center;
+    text-align: left;
+  }
+
+  .mbs-station__node {
+    grid-row: span 2;
+  }
+
+  .mbs-station__text {
+    min-width: 0;
+  }
+
+  .mbs-station__title {
+    margin-top: 0;
+  }
+
+  .mbs-station__caption {
+    max-width: none;
+  }
+
+  .mbs-station__step {
+    display: none;
+  }
+}
+
+@keyframes mbs-travel-y {
+  0% {
+    transform: translateY(0);
+  }
+  70%,
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbs-rail .mbs-rail__runner,
+  .mbs-rail .mbs-rail__dot,
+  .mbs-rail .mbs-station__node,
+  .mbs-rail__fill {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .mbs-rail[data-mode='loop'] .mbs-rail__runner {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ waffle (DAG frontier map) */
+
+.mbs-waffle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.mbs-waffle .hit {
+  fill: var(--track-strong);
+}
+
+.mbs-waffle .new {
+  fill: var(--run);
+}
+
+.mbs-waffle .pending {
+  fill: var(--run);
+  opacity: 0.45;
+}
+
+.mbs-waffle .mismatch {
+  fill: var(--fail);
+}
+
+.mbs-waffle .error {
+  fill: var(--warn);
+}
+
+.mbs-waffle .cursor {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+
+.mbs-waffle .mark {
+  stroke: var(--surface);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.mbs-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.mbs-swatch[data-k='hit'] {
+  width: 7px;
+  height: 7px;
+  margin: 1.5px;
+  background: var(--track-strong);
+}
+
+.mbs-swatch[data-k='new'] {
+  background: var(--run);
+}
+
+.mbs-swatch[data-k='pending'] {
+  background: var(--run);
+  opacity: 0.45;
+}
+
+.mbs-swatch[data-k='mismatch'] {
+  background: var(--fail);
+}
+
+.mbs-swatch[data-k='error'] {
+  background: var(--warn);
+}
+
+/* ------------------------------------------------------------------ small controls */
+
+.mbs-select {
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0 28px 0 10px;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-card);
+}
+
+.mbs-select:focus-visible,
+.mbs-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.mbs-input {
+  min-width: 0;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-card);
+}
+
+.mbs-input::placeholder {
+  color: var(--subtle);
+}
+
+.mbs-code {
+  margin: 0;
+  max-width: 100%;
+  border-radius: 8px;
+  background: var(--log-bg);
+  color: var(--log-fg);
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mbs-code .dim {
+  color: var(--log-dim);
+}
+
+/* Toggle switch (role="switch") */
+.mbs-switch {
+  position: relative;
+  display: inline-flex;
+  width: 32px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--track-strong);
+  transition: background-color 160ms ease;
+}
+
+.mbs-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mbs-switch[aria-checked='true'] {
+  background: var(--ok);
+}
+
+.mbs-switch[aria-checked='true']::after {
+  transform: translateX(14px);
+}
+
+.mbs-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mbs-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Replay step list: a row appears as its tier finishes. */
+.mbs-step-in {
+  animation: cicd-page-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbs-step-in,
+  .mbs-switch,
+  .mbs-switch::after {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Pipeline strip (overview): a hairline joins each station to the previous one. */
+.mbs-strip-step:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: -50%;
+  width: 100%;
+  height: 1px;
+  background: var(--border-strong);
+}
+@media (max-width: 639px) {
+  .mbs-strip-step:nth-child(4n + 1)::before {
+    display: none;
+  }
+}
+
+/* Unknown-duration bar (T2 before the estimate is known). */
+.mbs-indeterminate {
+  animation: mbs-indeterminate 1.6s ease-in-out infinite;
+}
+@keyframes mbs-indeterminate {
+  0% {
+    left: -25%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mbs-indeterminate {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.35;
+  }
+}

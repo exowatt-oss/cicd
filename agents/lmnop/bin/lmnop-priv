@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# sudo target for the LMNOP worker (user `lmnop`): runs bin/lmnop as the app user. Installed in
+# sudoers by bin/install-sandbox as the worker's ONLY sudo rule (env_keep: LMNOP_RUN_ID,
+# LMNOP_PARALLEL, AGENT_RUN_*). sudo resets the environment; the CLI process reads the app's env
+# file itself (LMNOP_CLI_ENV_FILE), so credentials live only in this short-lived process, never in
+# the worker. Files it creates are group-shared with the worker (umask 0007, group lmnop).
+set -euo pipefail
+umask 0007
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$(id -un)" == lmnop ]]; then
+  echo "lmnop-priv: must run as the app user (via sudo), not as the worker" >&2
+  exit 2
+fi
+env_file="${LMNOP_PRIV_ENV_FILE:-/etc/cicd/cicd.env}"
+if [[ ! -r "$env_file" ]]; then
+  echo "lmnop-priv: the app env file is unreadable" >&2
+  exit 2
+fi
+export LMNOP_CLI_ENV_FILE="$env_file" LMNOP_SANDBOXED=1 LMNOP_WORK_ROOT=/var/tmp/lmnop
+export PATH=/usr/local/bin:/usr/bin:/bin
+exec "$here/lmnop" "$@"

@@ -1,0 +1,144 @@
+/*
+ * Exowatt brand CSS variables and utility classes.
+ *
+ * Source of truth: rules/brand-rules.md
+ *                  rules/web-rules.md
+ *
+ * Import after fonts.css:
+ *   @import url('./fonts.css');
+ *   @import url('./brand.css');
+ */
+
+:root {
+  /* Primary palette */
+  --ex-red: #FF1010;
+  --ex-orange: #FF7212;
+  --ex-orange-mid: #FF4111;
+
+  /* Neutrals */
+  --ex-gray: #7D7D7F;
+  --ex-black: #000000;
+  --ex-white: #FFFFFF;
+
+  /* Brand gradient (45-degree, red → orange-mid → orange — the canonical 3-stop per brand-rules.md) */
+  --ex-gradient: linear-gradient(45deg, var(--ex-red), var(--ex-orange-mid) 50%, var(--ex-orange));
+
+  /* Neutral palette — for data-dense apps. Print/marketing surfaces use --ex-gray.
+   * Hex casing matches the rest of this file (uppercase) for grep/diff consistency. */
+  --ex-neutral-900: #150101;
+  --ex-neutral-800: #161922;
+  --ex-neutral-700: #20232D;
+  --ex-neutral-600: #31353F;
+  --ex-neutral-500: #525866;
+  --ex-neutral-400: #868C98;
+  --ex-neutral-300: #CDD0D5;
+  --ex-neutral-200: #E2E4E9;
+  --ex-neutral-100: #F6F8FA;
+  --ex-neutral-0:   var(--ex-white);  /* alias — keep one source of truth for white */
+
+  /* Web-safe text/border neutrals (alias to the neutral scale so apps share one source of truth) */
+  --ex-border: var(--ex-neutral-200);
+  --ex-muted-fg: var(--ex-neutral-500);
+
+  /* Font stack — Inter as the web stand-in for Helvetica Neue (proprietary, can't bundle) */
+  --ex-font-sans: 'Inter', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+}
+
+/* Base reset for body — opt in by adding `class="ex-body"` to <body>, or copy these into your app's reset. */
+.ex-body {
+  font-family: var(--ex-font-sans);
+  color: var(--ex-black);
+  background: var(--ex-white);
+  margin: 0;
+}
+
+/* Backgrounds */
+.ex-bg-gradient {
+  background: var(--ex-gradient);
+  color: var(--ex-white);
+}
+
+.ex-bg-red {
+  background: var(--ex-red);
+  color: var(--ex-white);
+}
+
+.ex-bg-orange {
+  background: var(--ex-orange);
+  color: var(--ex-white);
+}
+
+.ex-bg-black {
+  background: var(--ex-black);
+  color: var(--ex-white);
+}
+
+/* Text colors */
+.ex-text-on-gradient,
+.ex-text-on-dark {
+  color: var(--ex-white);
+}
+
+.ex-text-muted {
+  color: var(--ex-gray);
+}
+
+/* Gradient text (use on light backgrounds for accent headlines) */
+.ex-text-brand {
+  background: var(--ex-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+/* Common component utilities */
+.ex-card {
+  background: var(--ex-white);
+  border: 1px solid var(--ex-border);
+  border-radius: 0.5rem;
+  padding: 1.5rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.ex-btn-primary {
+  background: var(--ex-gradient);
+  color: var(--ex-white);
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
+  font-family: var(--ex-font-sans);
+  font-weight: 700;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.ex-btn-primary:hover {
+  filter: brightness(1.05);
+}
+
+.ex-header {
+  background: var(--ex-gradient);
+  padding: 1rem 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--ex-white);
+  font-family: var(--ex-font-sans);
+}
+
+/*
+ * Data-app header — minimal/neutral. Use this for dashboards and tools where the
+ * full-gradient .ex-header would steal attention from the data. Marketing surfaces
+ * (landing pages, hero sections) keep the gradient .ex-header.
+ */
+.ex-header-data {
+  background: var(--ex-white);
+  border-bottom: 1px solid var(--ex-border);
+  padding: 1rem 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--ex-neutral-900);
+  font-family: var(--ex-font-sans);
+}

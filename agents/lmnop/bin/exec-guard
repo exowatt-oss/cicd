@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+"""LMNOP exec guard: a Claude Code PreToolUse hook (matcher Bash) that refuses to execute
+repository code, test runners, builds, package managers, container runtimes and database clients
+on the LMNOP host.
+
+Why: on 2026-11-11 an LMNOP repo worker ran ExoLoop's pytest on CT 1166 with cicd's production
+DATABASE_URL in its environment; the conftest ran alembic and TRUNCATEd every cicd table (Nov 10:
+local jest/pytest runs took the CT out of memory). LMNOP verifies changes ONLY with
+`./bin/lmnop verify` (the repo's own Roadrunner CI steps in Dagger on the engine VMs) or by pushing
+and letting PR CI run. git, reading and editing files stay allowed.
+
+One of three independent layers (docs/lmnop.md "Sandbox"): this hook (installed root-owned as
+/usr/local/libexec/lmnop/exec-guard and wired in /etc/claude-code/managed-settings.json by
+bin/install-sandbox, plus agents/lmnop/.claude/settings.json); the unprivileged `lmnop` worker
+user (no app env file, no credentials, nftables reject to every PostgreSQL); and `lmnop verify`.
+
+It parses the Bash command like a shell would (quotes, `;` `&&` `||` `|` `&`, newlines, `$(…)`,
+backticks, `<(…)`, heredocs, `bash -c '…'`, `eval`, `env`/`timeout`/`nice`/`xargs`/`find -exec`
+wrappers) and denies when any simple command runs a blocked program or a file by path (other than
+the agent's own bin/lmnop). Any internal error denies (exit 2): it fails closed.
+
+Stdin: the hook JSON ({"tool_name", "tool_input": {"command"}, "cwd", …}); stdout: a deny
+decision, or nothing (allow). Stdlib only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+
+BLOCKED = frozenset(
+    """
+    pytest py.test tox nox pip pip3 pipx uv uvx poetry pdm hatch rye conda mamba micromamba virtualenv
+    pypy pypy3 ipython jupyter
+    node nodejs npm npx pnpm pnpx yarn yarnpkg bun bunx deno corepack nvm volta jest vitest mocha ava
+    karma playwright cypress tsc ts-node tsx esbuild vite webpack rollup turbo nx lerna
+    cargo rustc rustup cross go gofmt golangci-lint make gmake cmake ninja meson bazel bazelisk buck buck2
+    pants gradle gradlew mvn mvnw ant sbt dotnet msbuild java javac kotlin kotlinc scala
+    ruby irb bundle bundler rake rspec gem perl prove php composer phpunit swift swiftc xcodebuild flutter
+    dart elixir mix erl rebar3 gcc g++ cc c++ clang clang++ ld R Rscript julia lua luajit tclsh expect
+    alembic django-admin manage.py celery gunicorn uvicorn flask hypercorn daphne
+    docker docker-compose podman podman-compose nerdctl buildah buildctl kubectl helm kind minikube colima
+    lima limactl vagrant dagger ci-dagger act terraform tofu pulumi cdk sam serverless ansible
+    ansible-playbook
+    psql pg_dump pg_restore pg_dumpall createdb dropdb createuser dropuser pgbench pg_ctl postgres
+    mysql mariadb redis-cli mongo mongosh sqlite3 clickhouse-client
+    pre-commit ruff black isort flake8 pylint mypy pyright eslint prettier biome stylelint rubocop
+    strace ltrace gdb valgrind apt apt-get dpkg snap sudo su doas runuser pkexec systemd-run
+    ssh scp sftp nc ncat socat telnet
+    """.split()
+)
+BLOCKED_RE = re.compile(
+    r"^(python[0-9.]*|pypy[0-9.]*|pip[0-9.]*|node[0-9]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|pg_.+|"
+    r".*pytest.*|.*jest|.*vitest|g(cc|\+\+)-[0-9]+|clang-[0-9]+|java[0-9]*)$"
+)
+SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh", "mksh", "fish", "csh", "tcsh", "busybox", "ash"})
+KEYWORDS = frozenset(
+    {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "in",
+     "select", "function", "!", "[[", "]]", "time", "coproc"}
+)
+# Wrappers that run their argument as a command: name -> options that take a value.
+WRAPPERS = {
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "--class", "-n", "--classdata", "-p", "-P", "-u"},
+    "nohup": set(),
+    "setsid": set(),
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "command": set(),
+    "builtin": set(),
+    "exec": {"-a"},
+    "xargs": {"-I", "-i", "-L", "-l", "-n", "-P", "-d", "-E", "-e", "-s", "-a", "--arg-file", "--delimiter",
+              "--max-args", "--max-procs", "--replace", "--max-lines", "--eof"},
+    "flock": {"-w", "--timeout", "-E", "--conflict-exit-code"},
+    "taskset": set(),
+    "chrt": set(),
+    "watch": {"-n", "--interval", "-d"},
+    "unbuffer": set(),
+    "caffeinate": set(),
+    "chronic": set(),
+    "ifne": set(),
+    "parallel": {"-j", "--jobs"},
+}
+GIT_RUNS = re.compile(
+    r"(?i)^(alias\..*|core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy)|.*\.textconv|"
+    r"filter\..*|diff\..*\.command|merge\..*\.driver|credential\.helper|sequence\.editor|uploadpack\..*|"
+    r"protocol\..*|url\..*|include\..*|includeif\..*)$"
+)
+_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+DOC = (
+    "LMNOP never runs repository code, tests, builds, installs, linters, containers or database "
+    "clients on this host (2026-11-11: a local pytest TRUNCATEd cicd's production database). "
+    "Verify in the repo's own CI containers instead: `./bin/lmnop verify <clone_dir> <Owner/repo> "
+    "[--step <name>] [--cmd \"<targeted command>\"]` (Dagger on the Roadrunner engine VMs); or push "
+    "the lmnop/ branch and let PR CI verify. git, reading and editing files are fine."
+)
+
+
+class Lex:
+    """Quote-aware split of a shell string into simple commands (lists of words, quotes removed),
+    collecting the text of every command substitution / process substitution / unquoted-heredoc
+    substitution for a recursive check."""
+
+    def __init__(self, s: str):
+        self.s, self.n = s, len(s)
+        self.cmds: list[list[str]] = [[]]
+        self.nested: list[str] = []
+        self.word: list[str] = []
+        self.has = False
+        self.heredocs: list[tuple[str, bool, bool]] = []
+        self.drop_next = False
+
+    def end_word(self) -> None:
+        if self.has:
+            w = "".join(self.word)
+            if self.drop_next:
+                self.drop_next = False
+            else:
+                self.cmds[-1].append(w)
+        self.word, self.has = [], False
+
+    def new_cmd(self) -> None:
+        self.end_word()
+        if self.cmds[-1]:
+            self.cmds.append([])
+
+    def match_close(self, i: int, open_c: str = "(", close_c: str = ")") -> int:
+        """Index of the bracket closing the one at s[i] (quote-aware, nested), or n."""
+        depth, j, s = 0, i, self.s
+        while j < self.n:
+            c = s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "'":
+                k = s.find("'", j + 1)
+                j = self.n if k < 0 else k + 1
+                continue
+            if c == '"':
+                j += 1
+                while j < self.n and s[j] != '"':
+                    j += 2 if s[j] == "\\" else 1
+                j += 1
+                continue
+            if c == open_c:
+                depth += 1
+            elif c == close_c:
+                depth -= 1
+                if depth == 0:
+                    return j
+            j += 1
+        return self.n
+
+    def dollar(self, i: int) -> int:
+        """Handle a `$` at s[i] (outside single quotes); return the next index."""
+        s = self.s
+        if s.startswith("$((", i):
+            k = self.match_close(i + 1)
+            self.word.append(s[i : k + 1])
+            self.has = True
+            return k + 1
+        if s.startswith("$(", i):
+            k = self.match_close(i + 1)
+            self.nested.append(s[i + 2 : k])
+            self.word.append("$(…)")
+            self.has = True
+            return k + 1
+        if s.startswith("${", i):
+            k = self.match_close(i + 1, "{", "}")
+            inner = s[i + 2 : k]
+            if "$(" in inner or "`" in inner:
+                self.nested.append(inner)
+            self.word.append(s[i : k + 1])
+            self.has = True
+            return k + 1
+        self.word.append("$")
+        self.has = True
+        return i + 1
+
+    def backtick(self, i: int) -> int:
+        k = self.s.find("`", i + 1)
+        k = self.n if k < 0 else k
+        self.nested.append(self.s[i + 1 : k])
+        self.word.append("`…`")
+        self.has = True
+        return k + 1
+
+    def heredoc(self, i: int) -> int:
+        """At `<<` (not `<<<`): read the delimiter; the body is skipped at the next newline."""
+        s = self.s
+        j = i + 2
+        strip = j < self.n and s[j] == "-"
+        if strip:
+            j += 1
+        while j < self.n and s[j] in " \t":
+            j += 1
+        m = re.match(r"""(['"])(.*?)\1|([^\s;&|<>()]+)""", s[j:])
+        if not m:
+            return j
+        quoted = m.group(1) is not None
+        delim = m.group(2) if quoted else m.group(3).replace("\\", "").replace("'", "").replace('"', "")
+        self.heredocs.append((delim, strip, quoted))
+        self.end_word()
+        return j + m.end()
+
+    def skip_heredoc_bodies(self, i: int) -> int:
+        """At the start of the line after a command with heredocs: skip each body."""
+        for delim, strip, quoted in self.heredocs:
+            while i < self.n:
+                e = self.s.find("\n", i)
+                e = self.n if e < 0 else e
+                line = self.s[i:e]
+                i = e + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+                if not quoted:
+                    for m in re.finditer(r"\$\(", line):
+                        sub = Lex(line[m.start() :])
+                        k = sub.match_close(1)
+                        self.nested.append(line[m.start() + 2 : m.start() + k])
+                    for m in re.finditer(r"`([^`]*)`", line):
+                        self.nested.append(m.group(1))
+        self.heredocs = []
+        return i
+
+    def run(self) -> Lex:
+        s, i = self.s, 0
+        while i < self.n:
+            c = s[i]
+            if c == "\\":
+                if i + 1 < self.n and s[i + 1] != "\n":
+                    self.word.append(s[i + 1])
+                    self.has = True
+                i += 2
+                continue
+            if c == "'":
+                k = s.find("'", i + 1)
+                k = self.n if k < 0 else k
+                self.word.append(s[i + 1 : k])
+                self.has = True
+                i = k + 1
+                continue
+            if c == '"':
+                i += 1
+                self.has = True
+                while i < self.n and s[i] != '"':
+                    if s[i] == "\\" and i + 1 < self.n:
+                        self.word.append(s[i + 1])
+                        i += 2
+                    elif s[i] == "$":
+                        i = self.dollar(i)
+                    elif s[i] == "`":
+                        i = self.backtick(i)
+                    else:
+                        self.word.append(s[i])
+                        i += 1
+                i += 1
+                continue
+            if c == "$":
+                i = self.dollar(i)
+                continue
+            if c == "`":
+                i = self.backtick(i)
+                continue
+            if c in "<>" and s.startswith("(", i + 1):
+                k = self.match_close(i + 1)
+                self.nested.append(s[i + 2 : k])
+                self.word.append("/dev/fd/N")
+                self.has = True
+                i = k + 1
+                continue
+            if s.startswith("<<", i) and not s.startswith("<<<", i):
+                self.end_word()
+                i = self.heredoc(i)
+                continue
+            if c == "#" and not self.has:
+                e = s.find("\n", i)
+                i = self.n if e < 0 else e
+                continue
+            if c == "\n":
+                self.new_cmd()
+                i = self.skip_heredoc_bodies(i + 1) if self.heredocs else i + 1
+                continue
+            if c in ";&|(){}":
+                if c in "{}" and (self.has or (i + 1 < self.n and s[i + 1] not in " \t\n;")):
+                    self.word.append(c)  # brace expansion / a word, not a group
+                    self.has = True
+                    i += 1
+                    continue
+                self.new_cmd()
+                i += 1
+                continue
+            if c in "<>":
+                if self.has and "".join(self.word).isdigit():
+                    self.word, self.has = [], False  # the fd of `2>`
+                self.end_word()
+                i += 1
+                while i < self.n and s[i] in "<>&|":
+                    i += 1
+                while i < self.n and s[i] in " \t":
+                    i += 1
+                if s.startswith("-", i) or (i < self.n and s[i].isdigit() and s[i - 1] == "&"):
+                    i += 1  # >&- / >&2
+                    continue
+                self.drop_next = True  # the redirection target is a file, not an argument
+                continue
+            if c in " \t\r":
+                self.end_word()
+                i += 1
+                continue
+            self.word.append(c)
+            self.has = True
+            i += 1
+        self.end_word()
+        self.cmds = [c for c in self.cmds if c]
+        return self
+
+
+# The one program run by path that is allowed: the agent's own CLI (deployed, or next to this
+# copy of the guard in a checkout). Nothing else from a checkout or a work dir.
+LMNOP_CLIS = frozenset(
+    {"/opt/cicd/agents/lmnop/bin/lmnop", os.path.realpath(os.path.join(os.path.dirname(__file__), "lmnop"))}
+)
+
+
+def _is_lmnop_cli(path: str, cwd: str) -> bool:
+    return os.path.realpath(os.path.join(cwd or "/", path)) in LMNOP_CLIS
+
+
+def _blocked_name(name: str) -> bool:
+    return name in BLOCKED or name.lower() in BLOCKED or bool(BLOCKED_RE.match(name))
+
+
+def _skip_options(words: list[str], k: int, takes_value: set[str]) -> int:
+    while k < len(words) and words[k].startswith("-") and words[k] != "-":
+        w = words[k]
+        k += 1
+        if w == "--":
+            break
+        if w in takes_value:
+            k += 1
+    return k
+
+
+def check_words(words: list[str], cwd: str, depth: int) -> str | None:
+    k = 0
+    while k < len(words):
+        w = words[k]
+        if w in KEYWORDS or _ASSIGN.match(w):
+            k += 1
+            continue
+        break
+    if k >= len(words):
+        return None
+    head = words[k]
+    rest = words[k + 1 :]
+    name = head.rsplit("/", 1)[-1]
+    if "/" in head:
+        if _is_lmnop_cli(head, cwd):
+            return None
+        if not re.match(r"^/(usr/)?(local/)?s?bin/[^/]+$", head):
+            return f"runs the file {head!r} (a script or binary from a checkout?)"
+    if name in ("source", "."):
+        return f"`{name}` runs a file"
+    if name == "eval":
+        return check(" ".join(rest), cwd, depth + 1)
+    if name in SHELLS:
+        for j, a in enumerate(rest):
+            if a.startswith("-") and not a.startswith("--") and "c" in a[1:]:
+                tail = [x for x in rest[j + 1 :] if not x.startswith("-")]
+                return check(tail[0], cwd, depth + 1) if tail else None
+            if not a.startswith("-"):
+                break
+        return f"`{name}` without -c runs a script or stdin"
+    if name in WRAPPERS:
+        if name == "command" and rest[:1] and rest[0] in ("-v", "-V"):
+            return None
+        if name == "env" and any(a in ("-S", "--split-string") or a.startswith("--split-string=") for a in rest):
+            return "`env -S` (split string)"
+        j = _skip_options(rest, 0, WRAPPERS[name])
+        if name == "env":
+            while j < len(rest) and _ASSIGN.match(rest[j]):
+                j += 1
+        elif name == "timeout" and j < len(rest):
+            j += 1  # the duration
+        elif name in ("taskset", "chrt") and j < len(rest):
+            j += 1  # the mask / priority
+        elif name == "flock" and j < len(rest):
+            j += 1  # the lock file
+            if j < len(rest) and rest[j] in ("-c", "--command") and j + 1 < len(rest):
+                return check(rest[j + 1], cwd, depth + 1)
+        return check_words(rest[j:], cwd, depth + 1) if j < len(rest) else None
+    if name == "find":
+        for j, a in enumerate(rest):
+            if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                sub = []
+                for b in rest[j + 1 :]:
+                    if b in (";", "+", "\\;"):
+                        break
+                    sub.append(b)
+                why = check_words(sub, cwd, depth + 1)
+                if why:
+                    return why
+        return None
+    if name == "git":
+        j = 0
+        while j < len(rest) and rest[j].startswith("-"):
+            opt = rest[j]
+            if opt in ("-c", "--config-env") and j + 1 < len(rest):
+                key = rest[j + 1].split("=", 1)[0]
+                if GIT_RUNS.match(key):
+                    return f"git -c {key} can run commands"
+                j += 2
+                continue
+            j += 2 if opt in ("-C", "--git-dir", "--work-tree", "--namespace") else 1
+        sub = rest[j : j + 2]
+        if sub[:1] == ["bisect"] and sub[1:2] == ["run"]:
+            return "`git bisect run` runs commands"
+        if sub[:1] == ["submodule"] and "foreach" in rest:
+            return "`git submodule foreach` runs commands"
+        if sub[:1] in (["difftool"], ["mergetool"], ["filter-branch"], ["daemon"], ["instaweb"]):
+            return f"`git {sub[0]}` runs external commands"
+        if sub[:1] == ["rebase"] and any(a in ("-x", "--exec") or a.startswith("--exec=") for a in rest):
+            return "`git rebase --exec` runs commands"
+        if sub[:1] == ["config"] and any(GIT_RUNS.match(a.split("=", 1)[0]) for a in rest[j + 1 :]):
+            return "this git config key can run commands"
+        return None
+    if _blocked_name(name):
+        return f"`{name}` is blocked"
+    return None
+
+
+def check(command: str, cwd: str = "", depth: int = 0) -> str | None:
+    """Why ``command`` may not run on the LMNOP host, or None."""
+    if depth > 8:
+        return "too deeply nested"
+    lex = Lex(str(command)).run()
+    for words in lex.cmds:
+        why = check_words(words, cwd, depth)
+        if why:
+            return why
+    for inner in lex.nested:
+        why = check(inner, cwd, depth + 1)
+        if why:
+            return why
+    return None
+
+
+def main() -> int:
+    try:
+        data = json.load(sys.stdin)
+        if data.get("tool_name") != "Bash":
+            return 0
+        cmd = (data.get("tool_input") or {}).get("command") or ""
+        why = check(cmd, str(data.get("cwd") or os.getcwd()))
+    except Exception as e:  # noqa: BLE001 - fail closed
+        print(f"lmnop exec-guard: could not check the command ({type(e).__name__}); refusing. {DOC}", file=sys.stderr)
+        return 2
+    if why:
+        json.dump(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": f"Blocked by the LMNOP exec guard: {why}. {DOC}",
+                }
+            },
+            sys.stdout,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

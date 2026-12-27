@@ -1,0 +1,206 @@
+#!/bin/bash
+# hdiutil on Roadrunner's macOS agent (cicd infra/macos-agent/hdiutil; install.sh puts it in
+# /opt/roadrunner/bin, first on every step's PATH). Docs: docs/macos.md, the `hdiutil` row.
+#
+# The host's endpoint security (Palo Alto Cortex XDR, MDM-managed) opens new files on a freshly
+# mounted disk image, so unmounting it can fail with EBUSY ("Resource busy"), and
+# `hdiutil create -srcfolder` gives up on the first one. This wrapper changes two verbs:
+#   detach, eject      a busy detach is retried with backoff for RR_HDIUTIL_DETACH_TIMEOUT seconds
+#                      (180), logging the holders it can see; then `sync` and one try with -force.
+#   create -srcfolder  builds the image itself: an empty read/write image, attached on a private
+#                      mount point, the folder's contents copied in with ditto, sync, the detach
+#                      above, then `hdiutil convert` to -format (UDZO by default). Options it does
+#                      not know go to the real create, retried up to 3 times.
+# Every other verb, and create without -srcfolder, is /usr/bin/hdiutil unchanged. Programs that run
+# /usr/bin/hdiutil by its full path (dmgbuild, which electron-builder uses) do not come here.
+# bash 3.2 (macOS /bin/bash), base system tools only.
+set -u
+
+REAL=/usr/bin/hdiutil
+TIMEOUT=${RR_HDIUTIL_DETACH_TIMEOUT:-180}
+unset DITTONORSRC # would make ditto drop extended attributes, ACLs and resource forks
+
+say() { printf 'hdiutil (roadrunner wrapper): %s\n' "$*" >&2; }
+
+is_mountpoint() { # path
+  local d p
+  d=$(stat -L -f %d "$1" 2> /dev/null) && p=$(stat -L -f %d "$1/.." 2> /dev/null) && [ "$d" != "$p" ]
+}
+
+whole_disk() { # detach target (/dev/disk4s1, disk4, a mount point) -> disk4, or nothing
+  local d=""
+  case $1 in
+    /dev/disk*) d=${1#/dev/} ;;
+    disk*) d=$1 ;;
+    *) ! is_mountpoint "$1" || d=$(stat -L -f %Sd "$1" 2> /dev/null) ;;
+  esac
+  case $d in disk[0-9]*) d=${d#disk} && echo "disk${d%%[!0-9]*}" ;; esac
+}
+
+holders() { # whole disk -> the processes this user can see holding files on its volumes
+  local mp seen=""
+  while IFS= read -r mp; do
+    [ -n "$mp" ] || continue
+    seen="$seen$(lsof -n -P +f -- "$mp" 2> /dev/null | awk 'NR > 1 { print $1 "[" $2 "," $3 "]" }' | sort -u | head -8 | tr '\n' ' ')"
+  done << EOF
+$(mount | sed -n -E "s#^/dev/$1s[0-9]+ on (.*) \([^()]*\)\$#\1#p")
+EOF
+  if [ -n "$seen" ]; then echo "open by ${seen% }"; else echo "no holder visible to $(id -un) (endpoint security scans as root)"; fi
+}
+
+# detach VERB ARGS...: VERB is detach or eject; ARGS as given to hdiutil.
+detach() {
+  local verb=$1 a target="" disk rc n=1 wait=2 start=$SECONDS force=-force
+  shift
+  for a in "$@"; do
+    case $a in
+      -force) force="" ;;
+      -*) ;;
+      *) [ -n "$target" ] || target=$a ;;
+    esac
+  done
+  [ -n "$target" ] && disk=$(whole_disk "$target") && [ -n "$disk" ] || { "$REAL" "$verb" "$@"; return; }
+  "$REAL" "$verb" "$@"
+  rc=$?
+  [ "$rc" != 0 ] && [ -e "/dev/$disk" ] || return "$rc" # done, or a failure that is not "still attached"
+  while :; do
+    if [ $((SECONDS - start + wait)) -gt "$TIMEOUT" ]; then
+      sync
+      say "$verb $target: still busy after $((SECONDS - start))s and $n tries ($(holders "$disk")); trying -force"
+      [ -z "$force" ] || set -- "$force" "$@"
+    else
+      say "$verb $target: exit $rc on try $n ($(holders "$disk")); retrying in ${wait}s"
+      sleep "$wait"
+      wait=$((wait * 2)) && [ "$wait" -le 30 ] || wait=30
+    fi
+    [ -e "/dev/$disk" ] || { say "$verb $target: detached"; return 0; }
+    # a mount point that is already unmounted cannot be named again: name the disk instead
+    if [ "${target#/}" != "$target" ] && [ "${target#/dev/}" = "$target" ] && ! is_mountpoint "$target"; then
+      for a in "$@"; do
+        shift
+        if [ "$a" = "$target" ]; then set -- "$@" "/dev/$disk"; else set -- "$@" "$a"; fi
+      done
+      target=/dev/$disk
+    fi
+    n=$((n + 1))
+    "$REAL" "$verb" "$@"
+    rc=$?
+    if [ "$rc" = 0 ]; then
+      say "$verb $target: done on try $n after $((SECONDS - start))s"
+      return 0
+    fi
+    case " $* " in *" -force "*) return "$rc" ;; esac
+  done
+}
+
+# real_create ARGS...: the real create, up to 3 tries.
+real_create() {
+  local try rc=1
+  for try in 1 2 3; do
+    "$REAL" create "$@"
+    rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$try" = 3 ] || { say "create failed (exit $rc); try $((try + 1)) of 3 in $((try * 5))s"; sleep $((try * 5)); }
+  done
+  return "$rc"
+}
+
+TMP="" STEP="" FSARGS=""
+cleanup() {
+  [ -n "$TMP" ] || return 0
+  ! is_mountpoint "$TMP/mnt" || "$REAL" detach -quiet -force "$TMP/mnt" > /dev/null 2>&1
+  rm -f "$TMP/rw.dmg" "$TMP/out.dmg"
+  rmdir "$TMP/mnt" "$TMP" 2> /dev/null
+  TMP=""
+}
+
+size_kib() { # folder -> KiB for an image that holds it: max(allocated, apparent in 4 KiB blocks) + 25% + 32 MiB
+  local du ap
+  du=$(du -sk "$1" | awk '{ print $1 }') || return 1
+  ap=$(find "$1" -print0 | xargs -0 stat -f %z | awk '{ k += int(($1 + 4095) / 4096) * 4 } END { print k + 0 }') || return 1
+  [ "$ap" -le "$du" ] || du=$ap
+  echo $((du + du / 4 + 32768))
+}
+
+# create ARGS...: the arguments of `hdiutil create`.
+create() {
+  local src="" nsrc=0 out="" fs="" fmt=UDZO vol="" ov=0 quiet=0 size="" fsargs="" other="" final dev rc
+  local keys=()
+  [ $# -gt 0 ] || exec "$REAL" create
+  local orig=("$@")
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -srcfolder | -srcdir | -volname | -fs | -format | -imagekey | -fsargs | -size | -o)
+        if [ $# -lt 2 ]; then other=$1 && break; fi
+        case $1 in
+          -srcfolder | -srcdir) src=$2 && nsrc=$((nsrc + 1)) ;;
+          -volname) vol=$2 ;;
+          -fs) fs=$2 ;;
+          -format) fmt=$2 ;;
+          -imagekey) keys+=(-imagekey "$2") ;;
+          -fsargs) fsargs=$2 ;;
+          -size) size=$2 ;;
+          -o) if [ -n "$out" ]; then other=$1 && break; fi && out=$2 ;;
+        esac
+        shift 2
+        ;;
+      -ov) ov=1 && shift ;;
+      -quiet) quiet=1 && shift ;;
+      -*) other=$1 && break ;;
+      *) if [ -n "$out" ]; then other=$1 && break; fi && out=$1 && shift ;;
+    esac
+  done
+  [ "$nsrc" -gt 0 ] || exec "$REAL" create "${orig[@]}" # an empty image: nothing gets mounted
+
+  if [ -z "$fs" ] && [ -d "$src" ]; then # hdiutil matches the source's filesystem: APFS here, else real
+    dev=$(df -P "$src" 2> /dev/null | awk 'NR == 2 { print $1 }')
+    [ "$(mount | sed -n -E "s#^$dev on .* \(([a-z0-9]+),.*#\1#p" | head -1)" != apfs ] || fs=APFS
+  fi
+  case $out in *.[dD][mM][gG]) final=$out ;; *) final=$out.dmg ;; esac
+  case $fmt in UDZO | ULFO | ULMO | UDBZ | UDRO | UDRW | UDCO) ;; *) other="-format $fmt" ;; esac
+  [ ! -e "$final" ] || [ "$ov" = 1 ] || exec "$REAL" create "${orig[@]}" # its "File exists" error
+  [ -e "$src" ] || exec "$REAL" create "${orig[@]}"                     # and its "No such file"
+  if [ -n "$other" ] || [ "$nsrc" != 1 ] || [ -z "$out" ] || [ -z "$fs" ] || [ ! -d "$src" ] || [ -L "$src" ] || [ -d "$final" ]; then
+    real_create "${orig[@]}" # what this wrapper does not do itself
+    return
+  fi
+  [ -n "$vol" ] || vol=$(basename "$src")
+  FSARGS=$fsargs
+
+  trap 'cleanup' EXIT
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM HUP
+  STEP=tmpdir
+  build "$src" "$fs" "$vol" "$size" "$fmt" "$final" ${keys[@]+"${keys[@]}"}
+  rc=$?
+  cleanup
+  if [ "$rc" = 0 ]; then
+    [ "$quiet" = 1 ] || echo "created: $(cd "$(dirname "$final")" && pwd -P)/$(basename "$final")"
+    return 0
+  fi
+  say "create -srcfolder: $STEP failed (exit $rc); falling back to $REAL create"
+  real_create "${orig[@]}"
+}
+
+# build SRC FS VOLNAME SIZE FORMAT OUTPUT [-imagekey K=V]...: the image, in $TMP until it is done.
+# FSARGS (global) go to newfs.
+build() {
+  local src=$1 fs=$2 vol=$3 size=$4 fmt=$5 final=$6 t=${TMPDIR:-/tmp}
+  shift 6
+  TMP=$(mktemp -d "${t%/}/rr-hdiutil.XXXXXX") && mkdir "$TMP/mnt" || return
+  STEP=size && [ -n "$size" ] || size="$(size_kib "$src")k" || return
+  STEP=create && "$REAL" create -quiet -fs "$fs" -volname "$vol" -size "$size" ${FSARGS:+-fsargs "$FSARGS"} "$TMP/rw.dmg" || return
+  STEP=attach && "$REAL" attach -quiet -nobrowse -noautoopen -noverify -mountpoint "$TMP/mnt" "$TMP/rw.dmg" || return
+  STEP=ditto && /usr/bin/ditto "$src" "$TMP/mnt" || return
+  chmod "$(stat -f %Lp "$src")" "$TMP/mnt" 2> /dev/null # the volume root gets the folder's mode, as with hdiutil
+  rm -rf "$TMP/mnt/.fseventsd"
+  STEP=detach && sync && detach detach -quiet "$TMP/mnt" || return
+  STEP=convert && "$REAL" convert -quiet "$TMP/rw.dmg" -format "$fmt" "$@" -o "$TMP/out.dmg" || return
+  STEP=move && mv -f "$TMP/out.dmg" "$final"
+}
+
+case ${1:-} in
+  detach | eject) PATH=/usr/bin:/bin:/usr/sbin:/sbin && detach "$@" ;; # the base system's tools only
+  create) PATH=/usr/bin:/bin:/usr/sbin:/sbin && shift && create "$@" ;;
+  *) exec "$REAL" "$@" ;;
+esac

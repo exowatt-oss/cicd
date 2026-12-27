@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run a command without app DB/shared-service credentials or service tokens in its environment.
+# bin/as-worker runs the agent runtime through it (as the sandboxed `lmnop` user, after sudo has
+# already reset the environment: belt and braces). The model gateway key stays: the agent needs it.
+set -euo pipefail
+
+if (( $# == 0 )); then
+  echo "usage: clean-worker-env <command> [args…]" >&2
+  exit 2
+fi
+
+while IFS= read -r name; do
+  case "$name" in
+    DATABASE_URL|DATABASE_URI|DATABASE_DSN|DATABASE_HOST|DATABASE_PORT|DATABASE_USER|\
+    DATABASE_USERNAME|DATABASE_PASSWORD|DATABASE_NAME|*_DATABASE_URL|*_DATABASE_URI|*_DATABASE_DSN|\
+    DB_URL|DB_URI|DB_DSN|DB_HOST|DB_PORT|DB_USER|DB_USERNAME|DB_PASSWORD|DB_NAME|PG*|POSTGRES*|\
+    SQLALCHEMY_DATABASE_URI|REDIS*|RABBIT*|AMQP*|MINIO*|S3_*|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|\
+    AWS_SESSION_TOKEN|AWS_SECURITY_TOKEN|MYSQL*|MARIADB*|MONGO*|INFLUXDB*|CLICKHOUSE*|\
+    ELASTICSEARCH*|OPENSEARCH*|NEO4J*|QDRANT*|NATS*|KAFKA*|\
+    WOODPECKER_TOKEN|GITHUB_*TOKEN*|GH_TOKEN|SLACK_*TOKEN*|*_APP_KEY_B64|SCALESET_TOKEN|\
+    SWITCHYARD_*TOKEN*|PR_REVIEWER_*TOKEN*|LLM_API_KEY|SECRETS_TOKEN|DD_API_KEY)
+      unset "$name"
+      ;;
+  esac
+done < <(compgen -e)
+
+exec "$@"

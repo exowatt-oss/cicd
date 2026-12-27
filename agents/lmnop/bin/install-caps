@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Install (or refresh) LMNOP's hard resource cap on the CT. Run as root on the CT, e.g. from the
+# Proxmox host:   pct exec <ct> -- /opt/cicd/agents/lmnop/bin/install-caps
+#
+# Copies ../systemd/lmnop.slice and the agent-cron@lmnop.service drop-in into /etc/systemd/system,
+# reloads systemd and prints what the kernel will enforce. Idempotent; takes effect at the next
+# run (a run in progress keeps its old cgroup). The platform never touches either file, so a
+# redeploy keeps the cap; a rebuilt CT loses it — bin/tick then notices (no memory cap at or
+# under LMNOP_MEMORY_CAP) and runs one repo at a time until this is run again (docs/lmnop.md).
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+src="$(cd "$here/../systemd" && pwd)"
+if [[ $EUID -ne 0 ]]; then
+  echo "install-caps: run as root on the CT" >&2
+  exit 2
+fi
+install -m 0644 "$src/lmnop.slice" /etc/systemd/system/lmnop.slice
+install -d -m 0755 /etc/systemd/system/agent-cron@lmnop.service.d
+install -m 0644 "$src/agent-cron@lmnop.service.d/50-lmnop-slice.conf" \
+  /etc/systemd/system/agent-cron@lmnop.service.d/50-lmnop-slice.conf
+timeout 60 systemctl daemon-reload
+timeout 30 systemctl start lmnop.slice
+echo "agent-cron@lmnop.service: $(systemctl show agent-cron@lmnop.service -p Slice --value)"
+for f in memory.max memory.high memory.swap.max cpu.max; do
+  printf 'lmnop.slice %s = %s\n' "$f" "$(cat "/sys/fs/cgroup/lmnop.slice/$f" 2>/dev/null || echo '?')"
+done

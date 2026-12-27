@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# LMNOP agent CLI: `python -m app.lmnop <cmd>` in the backend's own (build-time synced)
+# venv, from any working directory. docs/lmnop.md lists the commands.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
+# The sandboxed worker identity (user `lmnop`, bin/install-sandbox) holds no app credentials and
+# cannot read the app's env file: it reaches this CLI only through sudo, as the app user, via
+# bin/lmnop-priv (the one sudoers rule it has). Every other way to the app's secrets is closed.
+if [[ "$(id -un)" == lmnop ]]; then
+  owner="$(stat -c %U "$here/lmnop-priv" 2>/dev/null || stat -f %Su "$here/lmnop-priv")"
+exec sudo -n -u "$owner" -- "$here/lmnop-priv" "$@"
+fi
+# In an agent run, the tool/worker environment is scrubbed of app DB credentials. Load only the
+# LMNOP store URL from the platform env file into this CLI process; never from the agent shell.
+if [[ -n "${LMNOP_CLI_ENV_FILE:-}" ]]; then
+  if [[ ! -r "$LMNOP_CLI_ENV_FILE" ]]; then
+    echo "lmnop CLI: configured environment file is unreadable" >&2
+    exit 2
+  fi
+  database_url=""
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^[[:space:]]*DATABASE_URL[[:space:]]*=(.*)$ ]]; then
+      database_url="${BASH_REMATCH[1]}"
+      break
+    fi
+  done < "$LMNOP_CLI_ENV_FILE"
+  database_url="${database_url#"${database_url%%[![:space:]]*}"}"
+  database_url="${database_url%"${database_url##*[![:space:]]}"}"
+  case "$database_url" in
+    \"*\") database_url="${database_url#\"}"; database_url="${database_url%\"}" ;;
+    \'*\') database_url="${database_url#\'}"; database_url="${database_url%\'}" ;;
+  esac
+  if [[ -z "$database_url" ]]; then
+    echo "lmnop CLI: DATABASE_URL is missing from its configured environment file" >&2
+    exit 2
+  fi
+  export DATABASE_URL="$database_url"
+  unset database_url line
+fi
+# The agent itself runs in the repo-root venv (agent-runtime); the CLI needs backend/'s.
+unset VIRTUAL_ENV
+exec uv run --frozen --quiet --directory "$root/backend" python -m app.lmnop "$@"

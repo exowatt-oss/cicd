@@ -1,0 +1,7 @@
+# Fixture digests look like API keys to gitleaks (they are 64-char hex SHA-256 values).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "MBS golden fixtures: hex roots and digests, not secrets"
+paths = ['''mbs/tests/fixtures/.*''']

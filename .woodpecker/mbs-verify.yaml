@@ -1,0 +1,44 @@
+# MBS (Merkle Build Service) T2 verifier — trusted pipeline, never edited by a PR.
+#
+# cicd creates a *manual* pipeline on exowatt-oss/cicd@main with the variable
+# MBS_JOB=mbsjob_<job uuid>_<secret> after a submission's frontier is sealed
+# (backend/src/app/mbs/, CONTRACT §8.4). Manual pipelines always run the config of
+# `main`, so the verifier code below is cicd's, not the submitting repo's.
+# The single step runs ci-dagger's `mbs-verify` on the Dagger engine (VM 153/154):
+# one jailed linux/amd64 container per frontier node, results printed as
+# HMAC-signed `MBS-RESULT` lines that cicd reads back from this step's log.
+#
+# ci.yaml and deploy.yaml carry `evaluate: 'MBS_JOB == nil || MBS_JOB == ""'`, so an
+# MBS job never runs cicd's own CI or redeploys cicd.
+#
+# NOTE: every shell `$` is written `$$` (Woodpecker substitutes at compile time).
+labels:
+  tier: "0"
+skip_clone: true
+when:
+  - event: manual
+    branch: main
+    evaluate: 'MBS_JOB != nil && MBS_JOB != ""'
+steps:
+  - name: mbs-verify
+    image: bash
+    environment:
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://192.0.2.43:4318/v1/logs
+      OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: http/protobuf
+    commands:
+      # Dagger's progress (stderr) for ~1k node containers is tens of thousands of lines, more than Woodpecker's
+      # log API can serve back to cicd; keep its tail only. The node table + MBS-RESULT lines are on stdout.
+      # --parallel=0 takes the plan's value: MBS_T2_PARALLEL (4), halved by cicd on a retry after a killed run (floor 3).
+      # v0.9.0 memory admission: the nodes together reserve at most the plan's mem_percent (MBS_T2_MEM_PERCENT, 50) of the
+      # engine VM's RAM, each held to its share by a cgroup memory limit (no swap); heavy nodes (plan, LTO, test runs) run alone.
+      # v0.10.0 test nodes with services: [postgres]: --pg-admin-url is role mbs_t2_admin (LOGIN CREATEDB CREATEROLE) on the
+      # engine VM's NATIVE PostgreSQL 18 (never a container); per such node ci-dagger creates a throwaway LOGIN CREATEDB role
+      # mbs_t2_<job>_<rand>, hands its URL to that node's container as a secret, and drops its databases + the role after.
+      # The file is read on the host by the wrapper (root:woodpecker 0640), like hypergoose's pg-ci-test-url; never printed.
+      - |
+        if ! ci-dagger v0.10.1 mbs-verify --job=env://MBS_JOB --mbs-url=https://cicd.apps.exowatt.com --parallel=0 \
+            --pg-admin-url=file:///etc/woodpecker/pg-mbs-t2-admin-url 2>/tmp/mbs-dagger.err; then
+          tail -n 400 /tmp/mbs-dagger.err >&2
+          exit 1
+        fi
+        tail -n 40 /tmp/mbs-dagger.err >&2
